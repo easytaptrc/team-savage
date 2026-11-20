@@ -8,7 +8,7 @@ import { skipConfirmAtBooking, schedule, POLICY, notifState, enableNotifications
 export const slotKey = (cls, time) => `${cls}__${time}`;
 export const slotId = (date, cls, time) => `${date}__${encodeURIComponent(cls)}__${time.replace(":", "")}`;
 import {
-  CONFIG, $, $$, esc, icon, toast, setBusy, ymd, parseYmd, pad, MONTHS, fmtTime, cleanPhone,
+  CONFIG, $, $$, esc, icon, toast, setBusy, ymd, parseYmd, pad, MONTHS, fmtTime, cleanPhone, gymNow,
   notify, passHTML, enhance, downloadPass, icsFor, fmtDate,
 } from "../ui.js";
 
@@ -30,7 +30,7 @@ export async function render(root) {
 const DOW = ["L", "M", "M", "J", "V", "S", "D"];
 
 export function mountReservaForm(host, { member = null, onDone } = {}) {
-  const today = new Date(); today.setHours(0, 0, 0, 0);
+  const today = gymNow(); today.setHours(0, 0, 0, 0);
   const maxDate = new Date(today.getTime() + 60 * 864e5);
   const state = { month: new Date(today.getFullYear(), today.getMonth(), 1), date: null, time: null, cls: CONFIG.classes[0]?.name || "", slots: {} };
 
@@ -104,7 +104,7 @@ export function mountReservaForm(host, { member = null, onDone } = {}) {
   function drawHours() {
     if (!state.date) return;
     const cap = CONFIG.classes.find((c) => c.name === state.cls)?.capacity || 99;
-    const now = new Date();
+    const now = gymNow();
     const isToday = state.date === ymd(now);
     hoursEl.innerHTML = CONFIG.hours.map((h) => {
       const used = state.slots[`${state.cls}__${h}`] || 0;
@@ -161,7 +161,7 @@ export function mountReservaForm(host, { member = null, onDone } = {}) {
         const s = await tx.get(sRef);
         const used = (s.exists() && s.data().n) || 0;
         if (used >= cap) throw new Error("full");
-        tx.set(sRef, s.exists() ? { date: state.date, key, n: used + 1 } : { date: state.date, key, n: 1 });
+        tx.set(sRef, { date: state.date, key, n: used + 1, ref: code });
         tx.set(doc(db, "reservations", code), { ...r, createdAt: serverTimestamp() });
       });
       notify("admin", member ? "Reserva Team" : "Nueva reserva", `${name} · ${state.cls} · ${fmtDate(state.date)} ${fmtTime(state.time)}`, "reserva");

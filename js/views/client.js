@@ -17,16 +17,17 @@ import {
 import { exportPlan, DAYS_ORDER, DAY_LABEL } from "../docs.js";
 import { mountPdfViewer } from "../pdfplan.js";
 import { mountWalletButtons } from "../wallet.js";
+import { GROUPS, EXERCISES, byGroup, imgOf, groupVideoHTML, bindVideos, exerciseCardHTML, bindExerciseButtons, matchExercise } from "../exercises.js";
 import { needsConfirmation, confirmBannerHTML, bindConfirmBanners, maybePromptNotifications, enableNotifications } from "../reminders.js";
 
 const TABS = [
-  ["inicio", "home", "Inicio"], ["reservar", "calendar", "Reservar"], ["progreso", "chart", "Progreso"],
+  ["inicio", "home", "Inicio"], ["rutina", "dumbbell", "Rutina"], ["ejercicios", "grid", "Ejercicios"],
   ["chat", "chat", "Coach"], ["perfil", "user", "Perfil"],
 ];
 
 export async function render(root, r) {
   const id = memberIdFromEmail(auth.currentUser.email);
-  const S = { id, member: null, notifs: [], unsubs: [], section: r.section, chatUnsub: null };
+  const S = { id, member: null, notifs: [], unsubs: [], section: r.section, arg: r.arg, chatUnsub: null };
 
   root.innerHTML = `
   <div class="client">
@@ -50,8 +51,8 @@ export async function render(root, r) {
     const first = !S.member;
     S.member = { id, ...snap.data() };
     $("[data-name]", root).textContent = `Hola, ${S.member.name.split(" ")[0]}`;
-    $("[data-avatar]", root).innerHTML = S.member.avatar ? `<img src="${S.member.avatar}" alt="">` : esc(S.member.name[0] || "·");
-    if (first) { updateDoc(doc(db, "members", id), { lastSeen: serverTimestamp() }).catch(() => {}); show(S.section); }
+    $("[data-avatar]", root).innerHTML = S.member.avatar ? `<img src="${esc(S.member.avatar)}" alt="">` : esc(S.member.name[0] || "·");
+    if (first) { updateDoc(doc(db, "members", id), { lastSeen: serverTimestamp() }).catch(() => {}); show(S.section, S.arg); }
   }, async (e) => {
     // Sin permiso = el coach eliminó al socio o restableció su acceso
     console.warn(e);
@@ -63,11 +64,11 @@ export async function render(root, r) {
     const n = list.filter((x) => !x.read).length;
     const b = $(".badge", root); b.hidden = !n; b.textContent = n > 9 ? "9+" : n;
   }));
-  if ("Notification" in window && Notification.permission === "granted") registerPush(`member:${id}`);
+  if (window.Capacitor?.isNativePlatform?.() || ("Notification" in window && Notification.permission === "granted")) registerPush(`member:${id}`);
   maybePromptNotifications(`member:${id}`, { delay: 1200, key: "ts_notif_prompted_panel" });
 
-  async function show(section) {
-    S.section = section;
+  async function show(section, arg) {
+    S.section = section; S.arg = arg;
     S.chatUnsub?.(); S.chatUnsub = null;
     $$("[data-tab]", root).forEach((a) => a.classList.toggle("on", a.dataset.tab === section));
     const body = $("[data-body]", root);
@@ -79,7 +80,7 @@ export async function render(root, r) {
   }
 
   return {
-    update: (nr) => show(nr.section),
+    update: (nr) => show(nr.section, nr.arg),
     destroy: () => { S.unsubs.forEach((u) => u?.()); S.chatUnsub?.(); },
   };
 }
@@ -100,6 +101,8 @@ const SECTIONS = {
         ${due < 0 ? `Tu ${esc(m.plan || "membresía")} venció el ${fmtDate(paid)}.` : `Tu ${esc(m.plan || "membresía")} vence en ${due} día${due === 1 ? "" : "s"} (${fmtDate(paid)}).`}</div>` : ""}
       <div class="stack mb-s" data-confirm-box></div>
       <div class="tiles">${tiles.map(([k, ic, l]) => `<a href="#/app/${k}" class="tile reveal" data-tilt="12"><span class="tile-ic">${icon(ic)}</span><b>${l}</b><span class="tile-glow"></span></a>`).join("")}</div>
+      <a href="#/app/ejercicios" class="card ex-feature reveal"><span class="ex-strip">${["press-banca", "sentadilla", "hip-thrust", "dominadas"].map((x) => `<img src="assets/ejercicios/${x}.webp" alt="" loading="lazy">`).join("")}</span>
+        <div><b>Biblioteca de ejercicios</b><small>${EXERCISES.length} ejercicios en 3D por grupo muscular</small></div></a>
       <div class="card reveal" data-prog><div class="row between"><h3 class="h3">Mi progreso</h3><a href="#/app/progreso" class="link small">Ver historial</a></div><div class="center pad"><span class="spinner"></span></div></div>
       <div class="stats3 reveal">
         <div class="stat"><small>Visitas</small><b>${m.visits || 0}</b></div>
@@ -147,7 +150,7 @@ const SECTIONS = {
         <div class="li"><div><b>${esc(r.className)}</b><small>${fmtDate(r.date)} · ${fmtTime(r.time)}</small></div>${chip(r.status, r.date < today)}</div>`).join("")}</div>` : ""}`;
     enhance(L);
     bindConfirmBanners(L);
-    $("[data-wallet]", L).forEach((box) => mountWalletButtons(box, list.find((x) => x.id === box.dataset.wallet), box.closest(".reveal").querySelector(".pass")));
+    $$("[data-wallet]", L).forEach((box) => mountWalletButtons(box, list.find((x) => x.id === box.dataset.wallet), box.closest(".reveal").querySelector(".pass")));
     $$("[data-cancel]", L).forEach((b) => (b.onclick = async () => {
       const r = list.find((x) => x.id === b.dataset.cancel);
       if (!(await confirmDialog("¿Cancelar esta reserva?", "Sí, cancelar"))) return;
@@ -170,11 +173,11 @@ const SECTIONS = {
       <div class="card mt reveal"><h3 class="h3">Inicial vs actual</h3>${comparisonHTML(m, prog)}</div>
       <h3 class="h3 mt reveal">Fotos</h3>
       <div class="reveal">${beforeAfterHTML(ph)}</div>
-      <div class="photos reveal">${ph.length ? ph.slice().reverse().map((p) => `<figure class="photo"><img src="${p.data}" alt="" loading="lazy"><figcaption>${fmtDate(p.date)}${p.label ? " · " + esc(p.label) : ""}</figcaption></figure>`).join("") : `<p class="muted">Tu coach subirá tus fotos de progreso.</p>`}</div>
+      <div class="photos reveal">${ph.length ? ph.slice().reverse().map((p) => `<figure class="photo"><img src="${esc(p.data)}" alt="" loading="lazy"><figcaption>${fmtDate(p.date)}${p.label ? " · " + esc(p.label) : ""}</figcaption></figure>`).join("") : `<p class="muted">Tu coach subirá tus fotos de progreso.</p>`}</div>
       <h3 class="h3 mt reveal">Historial</h3>
       <div class="card reveal">${historyHTML(m, prog)}</div>`;
     bindChart(C, m, prog);
-    $$(".photo img, .ba img", C).forEach((img) => (img.onclick = () => modal(`<img class="photo-full" src="${img.src}" alt="">`, { wide: true })));
+    $$(".photo img, .ba img", C).forEach((img) => (img.onclick = () => modal(`<img class="photo-full" src="${esc(img.src)}" alt="">`, { wide: true })));
   },
 
   async dieta(el, S) {
@@ -208,7 +211,10 @@ const SECTIONS = {
     const pick = (k) => {
       $$("[data-day]", C).forEach((b) => b.classList.toggle("on", b.dataset.day === k));
       const lines = d.days[k].split("\n").filter((l) => l.trim());
-      $("[data-list]", C).innerHTML = lines.map((l, i) => `<label class="ex reveal in" style="--i:${i}"><input type="checkbox"><span class="ex-box">${icon("check")}</span><span>${esc(l)}</span></label>`).join("");
+      const L = $("[data-list]", C);
+      L.innerHTML = lines.map((l, i) => { const e = matchExercise(l); return `<div class="ex-row"><label class="ex reveal in" style="--i:${i}"><input type="checkbox"><span class="ex-box">${icon("check")}</span><span>${esc(l)}</span></label>
+        ${e ? `<button type="button" class="ex-thumb" data-ex="${e.id}" aria-label="Ver ${esc(e.name)}"><img src="${imgOf(e)}" alt="" loading="lazy"></button>` : ""}</div>`; }).join("");
+      bindExerciseButtons(L);
     };
     C.innerHTML = `<div class="seg scroll reveal">${days.map((k) => `<button data-day="${k}">${DAY_LABEL[k]}${k === todayKey ? " •" : ""}</button>`).join("")}</div>
       <div class="card reveal"><div class="ex-list" data-list></div></div>
@@ -219,6 +225,21 @@ const SECTIONS = {
     $("[data-pdf]", C).onclick = () => exportPlan("pdf", "routine", d, S.member);
     $("[data-xlsx]", C).onclick = () => exportPlan("xlsx", "routine", d, S.member);
     pick(days.includes(todayKey) ? todayKey : days[0]);
+  },
+
+  async ejercicios(el, S) {
+    const g = GROUPS.find((x) => x.id === S.arg);
+    if (!g) {
+      el.innerHTML = `${back("Ejercicios")}<p class="muted small center reveal mb-s">Elige un grupo muscular para ver cómo se hace cada ejercicio.</p>
+        <div class="ex-groups">${GROUPS.map((x, i) => `<a class="ex-group reveal" style="--i:${i}" href="#/app/ejercicios/${x.id}"><img src="${imgOf(byGroup(x.id)[0])}" alt="" loading="lazy"><span><b>${esc(x.name)}</b><small>${byGroup(x.id).length} ejercicios</small></span></a>`).join("")}</div>`;
+      return;
+    }
+    el.innerHTML = `<div class="sub-head reveal"><a href="#/app/ejercicios" class="icon-btn" aria-label="Volver">${icon("back")}</a><h2>Ejercicios</h2><span></span></div>
+      <div class="seg scroll reveal">${GROUPS.map((x) => `<a href="#/app/ejercicios/${x.id}" class="seg-link ${x.id === g.id ? "on" : ""}">${esc(x.name)}</a>`).join("")}</div>
+      <div class="reveal">${groupVideoHTML(g.id)}</div>
+      <div class="ex-grid">${byGroup(g.id).map(exerciseCardHTML).join("")}</div>`;
+    bindVideos(el);
+    bindExerciseButtons(el);
   },
 
   async chat(el, S) {
@@ -247,7 +268,7 @@ const SECTIONS = {
     const m = S.member;
     el.innerHTML = `${back("Mi perfil")}
       <div class="card reveal profile">
-        <label class="avatar-edit" title="Cambiar foto"><div class="avatar xl">${m.avatar ? `<img src="${m.avatar}" alt="">` : esc(m.name[0])}</div>
+        <label class="avatar-edit" title="Cambiar foto"><div class="avatar xl">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(m.name[0])}</div>
           <span class="avatar-cam">${icon("camera")}</span><input type="file" accept="image/*" data-av hidden></label>
         <h3>${esc(m.name)}</h3><p class="muted mono">${esc(S.id)}</p>
         <div class="kv"><span>Plan</span><b>${esc(m.plan || "—")}</b></div>
@@ -264,7 +285,8 @@ const SECTIONS = {
         <button class="btn btn-ghost w100" data-notif>${icon("bell")} Activar notificaciones</button>
         <button class="btn btn-ghost w100" data-pw>${icon("lock")} Cambiar contraseña</button>
         <button class="btn btn-ghost w100 install-only" onclick="installApp()">${icon("download")} Instalar app</button>
-        <button class="btn btn-ghost danger w100" data-out>${icon("logout")} Cerrar sesión</button></div>`;
+        <button class="btn btn-ghost danger w100" data-out>${icon("logout")} Cerrar sesión</button></div>
+      <p class="center small mt reveal"><a class="link" href="https://team-savage.com/privacidad.html" target="_blank" rel="noopener">Aviso de privacidad</a> · <button type="button" class="btn-text danger small" data-del>Eliminar mi cuenta</button></p>`;
     // Lo único que el socio puede modificar: foto de perfil y datos de contacto
     $("[data-av]", el).onchange = async (e) => {
       const file = e.target.files[0]; if (!file) return;
@@ -290,6 +312,16 @@ const SECTIONS = {
       setBusy(btn, false);
     };
     $("[data-out]", el).onclick = async () => { await signOut(auth); location.hash = "#/"; };
+    // Requisito de App Store / Google Play: el socio puede pedir que se borre su cuenta y sus datos
+    $("[data-del]", el).onclick = async () => {
+      if (!(await confirmDialog("¿Eliminar tu cuenta y tus datos (rutina, dieta, progreso, fotos y chat)? Tu coach la eliminará en un máximo de 7 días y se cerrará tu sesión.", "Sí, eliminar"))) return;
+      try {
+        await notify("admin", "Solicitud de eliminación de cuenta", `${S.member.name} (${S.id}) pidió eliminar su cuenta y sus datos desde la app. Elimínalo en Clientes antes de 7 días.`, "team");
+        await addDoc(collection(db, "chats", S.id, "messages"), { from: "member", text: "Solicito eliminar mi cuenta y todos mis datos.", at: serverTimestamp() }).catch(() => {});
+        toast("Solicitud enviada. Tu coach eliminará tu cuenta.");
+        await signOut(auth); location.hash = "#/";
+      } catch (err) { console.error(err); toast("No se pudo enviar. Escríbele a tu coach.", "err"); }
+    };
     $("[data-notif]", el).onclick = async () => {
       if (!("Notification" in window)) return toast("Tu navegador no soporta notificaciones", "err");
       const p = await Notification.requestPermission();
@@ -318,7 +350,7 @@ export async function cancelReservation(r) {
     const sRef = doc(db, "slots", slotId(r.date, r.className, r.time));
     const s = await tx.get(sRef);
     const used = (s.exists() && s.data().n) || 0;
-    if (used > 0) tx.update(sRef, { n: used - 1 });
+    if (used > 0) tx.update(sRef, { n: used - 1, ref: rRef.id });
     tx.update(rRef, { status: "cancelada", cancelledAt: serverTimestamp() });
   });
 }

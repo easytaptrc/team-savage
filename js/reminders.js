@@ -91,11 +91,20 @@ export function bindConfirmBanners(root, onDone) {
 }
 
 /* ---------- Activar notificaciones ---------- */
-export const notifState = () => (!("Notification" in window) ? "unsupported" : Notification.permission);
+const IS_APP = () => !!window.Capacitor?.isNativePlatform?.();
+// En la app nativa el permiso lo maneja el sistema (plugin de Firebase), no la API "Notification" del navegador
+export const notifState = () => (IS_APP() ? "granted" : !("Notification" in window) ? "unsupported" : Notification.permission);
 export const isStandalone = () => matchMedia("(display-mode: standalone)").matches || navigator.standalone === true;
 
 /** Pide permiso y registra el dispositivo. owner: "device" | "member:TS1001" | "admin" */
 export async function enableNotifications(owner = "device") {
+  if (IS_APP()) {
+    const token = await registerPush(owner);
+    if (!token) { toast("Activa las notificaciones de Team Savage en los Ajustes de tu teléfono.", "err"); return false; }
+    try { localStorage.setItem("ts_push_token", token); } catch {}
+    toast("¡Notificaciones activadas!");
+    return true;
+  }
   if (notifState() === "unsupported") {
     toast(/iPhone|iPad/.test(navigator.userAgent) ? "En iPhone primero agrega la app a tu inicio (Compartir → Agregar a inicio)" : "Tu navegador no soporta notificaciones", "err");
     return false;

@@ -38,6 +38,11 @@ export const DEFAULT_CONFIG = {
 
 export let CONFIG = structuredClone(DEFAULT_CONFIG);
 
+// Dentro de la app nativa (Capacitor) el Team es la pantalla principal; en la web se invita a descargarla
+export const IS_NATIVE = !!window.Capacitor?.isNativePlatform?.();
+export const PLATFORM = window.Capacitor?.getPlatform?.() || "web";
+if (IS_NATIVE) document.documentElement.classList.add("native", `native-${PLATFORM}`);
+
 export async function loadConfig() {
   try {
     const snap = await getDoc(doc(db, "config", "app"));
@@ -113,11 +118,15 @@ export const DAYS = ["Domingo", "Lunes", "Martes", "Miércoles", "Jueves", "Vier
 export const MONTHS = ["Enero", "Febrero", "Marzo", "Abril", "Mayo", "Junio", "Julio", "Agosto", "Septiembre", "Octubre", "Noviembre", "Diciembre"];
 export const pad = (n) => String(n).padStart(2, "0");
 export const ymd = (d = new Date()) => `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}`;
-export const parseYmd = (s) => { const [y, m, d] = s.split("-").map(Number); return new Date(y, m - 1, d); };
+// "Ahora" con el reloj del gimnasio (Torreón, UTC-6 fijo) aunque el teléfono tenga otra zona horaria
+export const gymNow = () => new Date(Date.now() + (new Date().getTimezoneOffset() - 360) * 60000);
+export const parseYmd = (s) => { const [y, m, d] = String(s || "").split("-").map(Number); return new Date(y, m - 1, d); };
 export const toDate = (t) => (t?.toDate ? t.toDate() : t instanceof Date ? t : t ? new Date(t) : null);
-export const fmtDate = (d) => { d = typeof d === "string" ? parseYmd(d) : toDate(d); return d ? `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}` : "—"; };
-export const fmtDateTime = (t) => { const d = toDate(t); return d ? `${fmtDate(d)} · ${pad(d.getHours())}:${pad(d.getMinutes())}` : "—"; };
-export const fmtTime = (hhmm) => { const [h, m] = hhmm.split(":").map(Number); return `${((h + 11) % 12) + 1}:${pad(m)} ${h < 12 ? "AM" : "PM"}`; };
+const validDate = (d) => d instanceof Date && !isNaN(d.getTime());
+// Tolerantes a datos dañados: nunca rompen la pantalla, muestran "—"
+export const fmtDate = (d) => { d = typeof d === "string" ? parseYmd(d) : toDate(d); return validDate(d) ? `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}` : "—"; };
+export const fmtDateTime = (t) => { const d = toDate(t); return validDate(d) ? `${fmtDate(d)} · ${pad(d.getHours())}:${pad(d.getMinutes())}` : "—"; };
+export const fmtTime = (hhmm) => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) && Number.isFinite(m) ? `${((h + 11) % 12) + 1}:${pad(m)} ${h < 12 ? "AM" : "PM"}` : "—"; };
 export const money = (n) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
 export const daysSince = (t) => { const d = toDate(t); return d ? Math.floor((Date.now() - d.getTime()) / 864e5) : Infinity; };
 export const timeAgo = (t) => {
@@ -175,6 +184,9 @@ export function listenNotifications(to, onChange) {
 export async function systemNotify(title, body) {
   toast(`${title} — ${body}`, "info");
   if (!("Notification" in window) || Notification.permission !== "granted") return;
+  // Si el dispositivo recibe push, el service worker ya muestra la notificación del sistema: no se duplica
+  let hasPush = false; try { hasPush = !!localStorage.getItem("ts_push_token"); } catch {}
+  if (hasPush || document.visibilityState === "visible") return;
   try { const reg = await navigator.serviceWorker?.ready; reg ? reg.showNotification(title, { body, icon: "assets/icon-192.png", badge: "assets/icon-96.png", vibrate: [80, 40, 80] }) : new Notification(title, { body }); }
   catch { /* ignore */ }
 }
@@ -257,15 +269,32 @@ export function renderQRs(root = document) {
 export async function downloadPass(el, name = "pase") {
   if (!window.html2canvas) return toast("No se pudo generar la imagen", "err");
   const canvas = await window.html2canvas(el, { backgroundColor: null, scale: 2 });
-  const a = document.createElement("a"); a.href = canvas.toDataURL("image/png"); a.download = `${name}.png`; a.click();
+  const blob = await new Promise((res) => canvas.toBlob(res, "image/png"));
+  await saveBlob(blob, `${name}.png`);
 }
 export function icsFor(r) {
   const [h, m] = r.time.split(":").map(Number);
-  const d = parseYmd(r.date); d.setHours(h, m);
-  const end = new Date(d.getTime() + 60 * 60000);
-  const f = (x) => `${x.getFullYear()}${pad(x.getMonth() + 1)}${pad(x.getDate())}T${pad(x.getHours())}${pad(x.getMinutes())}00`;
-  const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//TeamSavage//ES\r\nBEGIN:VEVENT\r\nUID:${r.code}@teamsavage\r\nDTSTART:${f(d)}\r\nDTEND:${f(end)}\r\nSUMMARY:${r.className} - ${CONFIG.gymName}\r\nDESCRIPTION:Código ${r.code}\r\nBEGIN:VALARM\r\nTRIGGER:-PT60M\r\nACTION:DISPLAY\r\nDESCRIPTION:Tu sesión empieza en 1 hora\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR`;
-  const a = document.createElement("a"); a.href = URL.createObjectURL(new Blob([ics], { type: "text/calendar" })); a.download = `reserva-${r.code}.ics`; a.click();
+  const [y, mo, d] = r.date.split("-").map(Number);
+  // Hora del gimnasio (UTC-6 fijo) → UTC, para que el calendario la muestre bien en cualquier zona horaria
+  const start = new Date(Date.UTC(y, mo - 1, d, h + 6, m)), end = new Date(start.getTime() + 60 * 60000);
+  const f = (x) => x.toISOString().replace(/[-:]/g, "").replace(/\.\d{3}/, "");
+  const ics = `BEGIN:VCALENDAR\r\nVERSION:2.0\r\nPRODID:-//TeamSavage//ES\r\nBEGIN:VEVENT\r\nUID:${r.code}@teamsavage\r\nDTSTAMP:${f(new Date())}\r\nDTSTART:${f(start)}\r\nDTEND:${f(end)}\r\nSUMMARY:${r.className} - ${CONFIG.gymName}\r\nDESCRIPTION:Código ${r.code}\r\nBEGIN:VALARM\r\nTRIGGER:-PT60M\r\nACTION:DISPLAY\r\nDESCRIPTION:Tu sesión empieza en 1 hora\r\nEND:VALARM\r\nEND:VEVENT\r\nEND:VCALENDAR`;
+  return saveBlob(new Blob([ics], { type: "text/calendar" }), `reserva-${r.code}.ics`);
+}
+
+/** Guarda un archivo: en la web lo descarga; en la app nativa abre el menú Compartir del teléfono */
+export async function saveBlob(blob, name) {
+  const P = window.Capacitor?.isNativePlatform?.() && window.Capacitor.Plugins;
+  if (P?.Filesystem && P?.Share) {
+    try {
+      const data = await new Promise((res, rej) => { const fr = new FileReader(); fr.onload = () => res(String(fr.result).split(",")[1]); fr.onerror = rej; fr.readAsDataURL(blob); });
+      const { uri } = await P.Filesystem.writeFile({ path: name, data, directory: "CACHE" });
+      await P.Share.share({ title: name, files: [uri] });
+      return;
+    } catch (e) { if (!/cancel/i.test(String(e?.message || e))) { console.warn(e); toast("No se pudo guardar el archivo", "err"); } return; }
+  }
+  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name;
+  document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 60000);
 }
 
 /* ---------- Efecto 3D (tilt) ---------- */
@@ -308,6 +337,7 @@ const ICONS = {
   bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15L6 17z"/><path d="M10 21h4"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   apple: '<path d="M12 7.5c-1-1.7-3.9-2.3-5.6-.6C4.3 9 4.8 13.6 7 17c1.4 2.1 2.6 3 3.6 2.7.7-.2 1-.6 1.4-.6s.7.4 1.4.6c1 .3 2.2-.6 3.6-2.7 2.2-3.4 2.7-8 .6-10.1-1.7-1.7-4.6-1.1-5.6.6z"/><path d="M12 7.5c0-2 1-3.8 3-4.5"/>',
+  grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
   dumbbell: '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>',
   chat: '<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9.5h8M8 12.5h5"/>',
   list: '<path d="M8 6h13M8 12h13M8 18h13"/><circle cx="4" cy="6" r="1"/><circle cx="4" cy="12" r="1"/><circle cx="4" cy="18" r="1"/>',

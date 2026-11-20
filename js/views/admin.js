@@ -69,7 +69,8 @@ export async function render(root, r) {
   S.unsubs.push(onSnapshot(collection(db, "members"), { includeMetadataChanges: true }, (snap) => {
     S.members = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
     loaded.m = true;
-    if (!S.swept) { S.swept = true; sweep(S); }
+    // El barrido (bloqueos y avisos de pago) solo con datos del servidor, nunca con la caché local
+    if (!S.swept && !snap.metadata.fromCache) { S.swept = true; sweep(S); }
     if (!snap.metadata.fromCache) S.mFresh = true;
     if (!S.healed && S.mFresh && S.rFresh) { S.healed = true; healData(S); }
     rerender();
@@ -86,7 +87,7 @@ export async function render(root, r) {
   }, (e) => permError(e)));
   S.unsubs.push(onSnapshot(query(collection(db, "chats"), orderBy("lastAt", "desc")), (snap) => {
     S.chats = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
-    badge(root, "chat", S.chats.reduce((a, c) => a + (c.unreadAdmin || 0), 0));
+    badge(root, "chat", S.chats.reduce((a, c) => a + (Number(c.unreadAdmin) || 0), 0));
     if (S.section === "chat" && !S.sub) rerender();
   }));
   S.unsubs.push(listenNotifications("admin", (list) => {
@@ -193,14 +194,34 @@ async function registerAttendance(m, note = "") {
   await updateDoc(doc(db, "members", m.id), { lastVisit: serverTimestamp(), visits: increment(1) });
 }
 
-function welcomeMsg(m) {
-  return `¡Hola ${m.name.split(" ")[0]}! 💪 Bienvenido a ${CONFIG.gymName}.\n\nTu ID de usuario es: *${m.id}*\n\nCrea tu contraseña aquí:\n${appUrl()}#/team/crear\n\nDespués entra con tu ID para reservar, ver tu progreso, dieta, rutina y chatear con tu coach.`;
+// Código de activación de un solo uso (privado, solo lo ve el coach): sin él nadie puede reclamar el ID
+const ACT_ABC = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+const newActCode = () => Array.from(crypto.getRandomValues(new Uint8Array(8)), (b) => ACT_ABC[b % 32]).join("");
+const fmtAct = (c) => `${c.slice(0, 4)}-${c.slice(4)}`;
+async function activationCode(id, fresh = false) {
+  if (!fresh) { const a = await getDoc(doc(db, "activations", id)).catch(() => null); if (a?.exists()) return a.data().code; }
+  const code = newActCode();
+  await setDoc(doc(db, "activations", id), { code, at: serverTimestamp() });
+  return code;
+}
+function welcomeMsg(m, code) {
+  return `¡Hola ${m.name.split(" ")[0]}! 💪 Bienvenido a ${CONFIG.gymName}.\n\nTu ID de usuario es: *${m.id}*\nTu código de activación: *${fmtAct(code)}*\n\nDescarga la app o entra aquí y toca «Crear contraseña»:\n${appUrl()}#/team/crear\n\nDespués entra con tu ID para reservar, ver tu rutina con ejercicios en 3D, tu progreso, dieta y chatear con tu coach.`;
+}
+// Abre WhatsApp con el ID y el código (lo crea si el socio aún no tiene)
+async function sendWelcome(m, fresh = false) {
+  const w = window.open("", "_blank"); // se abre antes de esperar para que el navegador no la bloquee
+  try {
+    const code = await activationCode(m.id, fresh);
+    const url = waLink(m.phone, welcomeMsg(m, code));
+    if (w) w.location.href = url; else location.href = url;
+  } catch (e) { w?.close(); console.error(e); toast("No se pudo generar el código", "err"); }
 }
 
 async function createMember(input) {
   const { initial, ...rest } = input;
   const data = rest;
   const phone = cleanPhone(data.phone);
+  const actCode = newActCode();
   const id = await runTransaction(db, async (tx) => {
     const cRef = doc(db, "counters", "members");
     const c = await tx.get(cRef);
@@ -218,9 +239,10 @@ async function createMember(input) {
       visits: 0, createdAt: serverTimestamp(), lastVisit: serverTimestamp(), paidUntil: null,
     });
     tx.set(doc(db, "logins", id), { v, claimed: false, status: "activo" });
+    tx.set(doc(db, "activations", id), { code: actCode, at: serverTimestamp() });
     return id;
   });
-  const m = { id, name: data.name.trim(), phone };
+  const m = { id, name: data.name.trim(), phone, actCode };
   // Las medidas iniciales se guardan como primer registro del historial
   if (initial && Object.keys(initial).length) {
     await addDoc(collection(db, "members", id, "progress"), {
@@ -239,6 +261,12 @@ async function deleteMember(m) {
   const msgs = await getDocs(collection(db, "chats", m.id, "messages"));
   await Promise.all(msgs.docs.map((d) => deleteDoc(d.ref)));
   await deleteDoc(doc(db, "chats", m.id)).catch(() => {});
+  // Eliminación completa (requisito de App Store / Google Play): reservas, avisos y dispositivos del socio
+  for (const [col, field, val] of [["reservations", "memberId", m.id], ["notifications", "to", m.id], ["tokens", "owner", `member:${m.id}`]]) {
+    const s = await getDocs(query(collection(db, col), where(field, "==", val))).catch(() => null);
+    if (s) await Promise.all(s.docs.map((d) => deleteDoc(d.ref).catch(() => {})));
+  }
+  await deleteDoc(doc(db, "activations", m.id)).catch(() => {});
   await deleteDoc(doc(db, "logins", m.id));
   await deleteDoc(doc(db, "members", m.id));
 }
@@ -398,11 +426,12 @@ function shareIdDialog(m) {
   const d = modal(`<div class="center">
     <div class="check-burst">${icon("check")}</div>
     <h3 class="h3">Cliente registrado</h3><p class="muted">${esc(m.name)}</p>
-    <div class="id-card" data-tilt="10"><small>ID de usuario</small><b class="mono">${esc(m.id)}</b></div>
-    <a class="btn btn-metal w100 lg mt" target="_blank" rel="noopener" href="${waLink(m.phone, welcomeMsg(m))}">${icon("whatsapp")} Enviar ID por WhatsApp</a>
+    <div class="id-card" data-tilt="10"><small>ID de usuario</small><b class="mono">${esc(m.id)}</b>
+      <small class="mt-s">Código de activación</small><b class="mono">${esc(fmtAct(m.actCode))}</b></div>
+    <a class="btn btn-metal w100 lg mt" target="_blank" rel="noopener" href="${waLink(m.phone, welcomeMsg(m, m.actCode))}">${icon("whatsapp")} Enviar ID por WhatsApp</a>
     <button class="btn btn-ghost w100 mt-s" data-copy>Copiar mensaje</button></div>`);
   enhance(d.el);
-  $("[data-copy]", d.el).onclick = () => { navigator.clipboard.writeText(welcomeMsg(m)); toast("Copiado"); };
+  $("[data-copy]", d.el).onclick = () => { navigator.clipboard.writeText(welcomeMsg(m, m.actCode)); toast("Copiado"); };
 }
 
 /* ---------- Check-in por código / QR ---------- */
@@ -507,14 +536,14 @@ const SECTIONS = {
         <thead><tr><th>Fecha</th><th>Hora</th><th>Cliente</th><th>Servicio</th><th>Objetivo</th><th>Estado</th><th></th></tr></thead>
         <tbody>${list.map((r) => `<tr>
           <td>${fmtDate(r.date)}</td><td class="mono">${fmtTime(r.time)}</td>
-          <td><b>${r.memberId ? `<a href="#/admin/cliente/${r.memberId}">${esc(r.name)}</a>` : esc(r.name)}</b><small class="block muted">${esc(r.phone)}${r.age != null ? ` · ${r.age} años` : ""}${r.referredBy ? ` · Ref: ${esc(r.referredBy)}` : ""}</small>${r.email || r.emergencyPhone ? `<small class="block muted">${esc(r.email || "")}${r.emergencyPhone ? ` · Emerg. ${esc(r.emergencyPhone)}` : ""}</small>` : ""}</td>
+          <td><b>${r.memberId ? `<a href="#/admin/cliente/${esc(r.memberId)}">${esc(r.name)}</a>` : esc(r.name)}</b><small class="block muted">${esc(r.phone)}${r.age != null ? ` · ${esc(r.age)} años` : ""}${r.referredBy ? ` · Ref: ${esc(r.referredBy)}` : ""}</small>${r.email || r.emergencyPhone ? `<small class="block muted">${esc(r.email || "")}${r.emergencyPhone ? ` · Emerg. ${esc(r.emergencyPhone)}` : ""}</small>` : ""}</td>
           <td>${esc(r.className)}</td><td class="muted small">${esc(r.goal || "—")}</td><td>${statusChip(r.status)}${attChip(r)}</td>
           <td class="actions">
-            ${r.status === "pendiente" ? `<button class="icon-btn sm" data-a="ok" data-id="${r.id}" title="Confirmar">${icon("check")}</button>` : ""}
-            ${["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm" data-a="done" data-id="${r.id}" title="Asistió">${icon("flame")}</button>` : ""}
+            ${r.status === "pendiente" ? `<button class="icon-btn sm" data-a="ok" data-id="${esc(r.id)}" title="Confirmar">${icon("check")}</button>` : ""}
+            ${["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm" data-a="done" data-id="${esc(r.id)}" title="Asistió">${icon("flame")}</button>` : ""}
             <a class="icon-btn sm" target="_blank" rel="noopener" href="${waLink(r.phone, `Hola ${r.name.split(" ")[0]}, tu reserva de ${r.className} el ${fmtDate(r.date)} a las ${fmtTime(r.time)} en ${CONFIG.gymName} está confirmada ✅ Código: ${r.code}`)}" title="WhatsApp">${icon("whatsapp")}</a>
-            ${!r.memberId ? `<button class="icon-btn sm" data-a="member" data-id="${r.id}" title="Crear socio">${icon("plus")}</button>` : ""}
-            ${["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm danger" data-a="cancel" data-id="${r.id}" title="Cancelar">${icon("x")}</button>` : ""}
+            ${!r.memberId ? `<button class="icon-btn sm" data-a="member" data-id="${esc(r.id)}" title="Crear socio">${icon("plus")}</button>` : ""}
+            ${["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm danger" data-a="cancel" data-id="${esc(r.id)}" title="Cancelar">${icon("x")}</button>` : ""}
           </td></tr>`).join("") || `<tr><td colspan="7" class="center muted pad">Sin reservas</td></tr>`}</tbody></table></div>`;
     $$("[data-t]", el).forEach((b) => (b.onclick = () => { S.resTab = b.dataset.t; SECTIONS.reservas(el, S); enhance(el); }));
     $("[data-date]", el).onchange = (e) => { S.resDate = e.target.value; SECTIONS.reservas(el, S); enhance(el); };
@@ -594,7 +623,7 @@ const SECTIONS = {
     const age = ageOf(m);
     const hero = `
         <a href="#/admin/clientes" class="icon-btn sm">${icon("back")}</a>
-        <div class="avatar lg">${m.avatar ? `<img src="${m.avatar}" alt="">` : esc(m.name[0])}</div>
+        <div class="avatar lg">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(m.name[0])}</div>
         <div class="grow"><h2>${esc(m.name)}</h2><p class="muted"><span class="mono">${esc(m.id)}</span> · ${esc(m.phone)}${age != null ? ` · ${age} años` : ""}${m.sex ? ` · ${m.sex === "F" ? "Mujer" : "Hombre"}` : ""}${m.height ? ` · ${m.height} cm` : ""}${m.goal ? ` · ${esc(m.goal)}` : ""}</p>
           <p class="muted small">${esc(m.service || "")}${m.service ? " · " : ""}${m.visits || 0} visitas · ${m.uid ? "Cuenta activa" : "Sin contraseña aún"}</p></div>
         ${statusChip(st)}`;
@@ -626,10 +655,10 @@ const SECTIONS = {
       const withChat = new Set(S.chats.map((c) => c.id));
       const extra = [...S.members.values()].filter((m) => !withChat.has(m.id) && q && m.name.toLowerCase().includes(q.toLowerCase())).map((m) => ({ id: m.id, name: m.name }));
       const items = [...S.chats.filter((c) => !q || (c.name || "").toLowerCase().includes(q.toLowerCase())), ...extra];
-      $("[data-cl]", el).innerHTML = items.map((c) => `<a href="#/admin/chat/${c.id}" class="chat-item ${c.id === open ? "on" : ""}">
+      $("[data-cl]", el).innerHTML = items.map((c) => `<a href="#/admin/chat/${esc(c.id)}" class="chat-item ${c.id === open ? "on" : ""}">
         <div class="avatar sm">${esc((c.name || S.members.get(c.id)?.name || "?")[0])}</div>
         <div class="grow"><b>${esc(c.name || S.members.get(c.id)?.name || c.id)}</b><small>${esc(c.lastMsg || "Nueva conversación")}</small></div>
-        ${c.unreadAdmin ? `<i class="badge">${c.unreadAdmin}</i>` : `<small class="muted">${c.lastAt ? timeAgo(c.lastAt) : ""}</small>`}</a>`).join("") || `<p class="muted pad small">Aún no hay conversaciones. Busca un cliente para escribirle.</p>`;
+        ${c.unreadAdmin ? `<i class="badge">${Number(c.unreadAdmin) || 0}</i>` : `<small class="muted">${c.lastAt ? timeAgo(c.lastAt) : ""}</small>`}</a>`).join("") || `<p class="muted pad small">Aún no hay conversaciones. Busca un cliente para escribirle.</p>`;
     };
     $("[data-cs]", el).oninput = (e) => drawList(e.target.value);
     drawList();
@@ -798,6 +827,12 @@ const SECTIONS = {
         </div>
         <div class="card reveal"><h3 class="h3">Servicios y cupo</h3><div data-classes></div><button type="button" class="btn btn-ghost sm" data-add-class>${icon("plus")} Agregar servicio</button></div>
         <div class="card reveal"><h3 class="h3">Planes y precios</h3><div data-plans></div><button type="button" class="btn btn-ghost sm" data-add-plan>${icon("plus")} Agregar plan</button></div>
+        <div class="card reveal"><h3 class="h3">App móvil (Team)</h3>
+          <p class="muted small">Los socios del Team usan la app. Al entrar a «Team» desde la página web verán los botones de descarga.</p>
+          <label class="field"><span>Enlace de App Store (iPhone)</span><input class="inp" name="appStoreUrl" value="${esc(C.appStoreUrl || "")}" placeholder="https://apps.apple.com/…"></label>
+          <label class="field"><span>Enlace de Google Play (Android)</span><input class="inp" name="playStoreUrl" value="${esc(C.playStoreUrl || "")}" placeholder="https://play.google.com/store/apps/details?id=…"></label>
+          <label class="check"><input type="checkbox" name="teamWeb" ${C.teamWeb !== false ? "checked" : ""}><span></span>Permitir también entrar al Team desde el navegador</label>
+        </div>
         <div class="card reveal wallet-cfg" data-wallet-cfg><h3 class="h3">Wallet (pases de reserva)</h3><div class="center pad"><span class="spinner"></span></div></div>
       </div>
       <div class="save-bar"><button type="button" class="btn btn-ghost" data-pw>${icon("lock")} Cambiar contraseña admin</button><button class="btn btn-metal lg">${icon("check")} Guardar cambios</button></div>
@@ -834,6 +869,7 @@ const SECTIONS = {
         colors: { bg: f.c_bg.value, surface: f.c_surface.value, accent: f.c_accent.value, text: f.c_text.value },
         hours, closedDays: $$("input[name=cd]:checked", f).map((i) => Number(i.value)),
         classes: C.classes.filter((c) => c.name), plans: C.plans.filter((p) => p.name), autoBlockDefault: Number(f.autoBlockDefault.value) || 0, servicesVersion: 2,
+        appStoreUrl: f.appStoreUrl.value.trim(), playStoreUrl: f.playStoreUrl.value.trim(), teamWeb: f.teamWeb.checked,
         updatedAt: serverTimestamp(),
       };
       const btn = $(".save-bar .btn-metal", f); setBusy(btn, true, "Guardando…");
@@ -858,9 +894,9 @@ const CTABS = {
           <button class="btn btn-ghost w100 mt" data-att>${icon("check")} Dar asistencia ahora</button></div>
         <div class="card reveal"><h3 class="h3">Acceso a la app</h3>
           <p class="muted small">${m.uid ? "El cliente ya creó su contraseña." : "Aún no crea su contraseña."}</p>
-          <a class="btn btn-ghost w100" target="_blank" rel="noopener" href="${waLink(m.phone, welcomeMsg(m))}">${icon("whatsapp")} Reenviar ID por WhatsApp</a>
+          ${m.uid ? "" : `<button type="button" class="btn btn-ghost w100" data-resend>${icon("whatsapp")} Reenviar ID y código por WhatsApp</button>`}
           <button class="btn btn-ghost w100 mt-s" data-reset>${icon("refresh")} Restablecer contraseña</button></div>
-        <div class="card reveal"><h3 class="h3">Foto de perfil</h3><div class="row gap"><div class="avatar lg">${m.avatar ? `<img src="${m.avatar}" alt="">` : esc(m.name[0])}</div>
+        <div class="card reveal"><h3 class="h3">Foto de perfil</h3><div class="row gap"><div class="avatar lg">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(m.name[0])}</div>
           <label class="btn btn-ghost">${icon("camera")} Subir<input type="file" accept="image/*" data-av hidden></label></div></div>
         <div class="card danger-zone reveal"><h3 class="h3">Zona de riesgo</h3><button class="btn btn-ghost danger w100" data-del>${icon("trash")} Eliminar cliente definitivamente</button></div>
       </div></div>`;
@@ -889,10 +925,16 @@ const CTABS = {
     };
     $("[data-reset]", c).onclick = async () => {
       if (!(await confirmDialog(`¿Restablecer el acceso de ${m.name}? Deberá crear una nueva contraseña con su mismo ID.`, "Restablecer"))) return;
-      await resetAccess(m);
-      toast("Acceso restablecido");
-      window.open(waLink(m.phone, `Hola ${m.name.split(" ")[0]}, restablecí tu acceso a la app de ${CONFIG.gymName}.\nTu ID sigue siendo *${m.id}*.\nCrea tu nueva contraseña aquí: ${appUrl()}#/team/crear`), "_blank");
+      const w = window.open("", "_blank");
+      try {
+        await resetAccess(m);
+        const code = await activationCode(m.id, true);
+        toast("Acceso restablecido");
+        const url = waLink(m.phone, `Hola ${m.name.split(" ")[0]}, restablecí tu acceso a la app de ${CONFIG.gymName}.\nTu ID sigue siendo *${m.id}*.\nTu nuevo código de activación: *${fmtAct(code)}*\nCrea tu nueva contraseña aquí: ${appUrl()}#/team/crear`);
+        if (w) w.location.href = url; else location.href = url;
+      } catch (err) { w?.close(); console.error(err); toast("No se pudo restablecer", "err"); }
     };
+    $("[data-resend]", c)?.addEventListener("click", () => sendWelcome(m));
     $("[data-av]", c).onchange = async (e) => { const file = e.target.files[0]; if (!file) return; await updateDoc(doc(db, "members", m.id), { avatar: await compressImage(file, 240, 0.8) }); toast("Foto actualizada"); };
     $("[data-del]", c).onclick = async () => {
       if (!(await confirmDialog(`¿Eliminar a ${m.name} (${m.id}) y todo su historial? Esta acción no se puede deshacer.`, "Eliminar"))) return;
@@ -923,7 +965,7 @@ const CTABS = {
       <div class="row gap-s"><select class="inp" data-pl><option>Frente</option><option>Lateral</option><option>Espalda</option><option>Otra</option></select>
       <label class="btn btn-metal">${icon("camera")} Subir fotos<input type="file" accept="image/*" multiple data-up hidden></label></div></div>
       ${beforeAfterHTML(photos)}
-      <div class="photos mt">${photos.map((p) => `<figure class="photo"><img src="${p.data}" alt="" loading="lazy"><figcaption>${fmtDate(p.date)} · ${esc(p.label || "")}</figcaption><button class="icon-btn sm danger ph-del" data-dph="${p.id}">${icon("trash")}</button></figure>`).join("") || `<p class="muted">Sin fotos</p>`}</div></div>`;
+      <div class="photos mt">${photos.map((p) => `<figure class="photo"><img src="${esc(p.data)}" alt="" loading="lazy"><figcaption>${fmtDate(p.date)} · ${esc(p.label || "")}</figcaption><button class="icon-btn sm danger ph-del" data-dph="${p.id}">${icon("trash")}</button></figure>`).join("") || `<p class="muted">Sin fotos</p>`}</div></div>`;
     bindChart(c, m, prog);
     const f = $("[data-f]", c);
     const reload = () => CTABS.progreso(c, S, S.members.get(m.id) || m).then(() => enhance(c));
@@ -954,7 +996,7 @@ const CTABS = {
     }));
     $$("[data-dp]", c).forEach((b) => (b.onclick = async () => { if (await confirmDialog("¿Eliminar este registro?", "Eliminar")) { await deleteDoc(doc(db, "members", m.id, "progress", b.dataset.dp)); reload(); } }));
     $$("[data-dph]", c).forEach((b) => (b.onclick = async () => { if (await confirmDialog("¿Eliminar esta foto?", "Eliminar")) { await deleteDoc(doc(db, "members", m.id, "photos", b.dataset.dph)); reload(); } }));
-    $$(".photo img, .ba img", c).forEach((img) => (img.onclick = () => modal(`<img class="photo-full" src="${img.src}" alt="">`, { wide: true })));
+    $$(".photo img, .ba img", c).forEach((img) => (img.onclick = () => modal(`<img class="photo-full" src="${esc(img.src)}" alt="">`, { wide: true })));
     $("[data-up]", c).onchange = async (e) => {
       const files = [...e.target.files]; if (!files.length) return;
       toast(`Subiendo ${files.length} foto(s)…`, "info");
@@ -972,11 +1014,20 @@ const CTABS = {
     c.innerHTML = `${planExtrasHTML("routine", d)}<form class="card form reveal" data-f>
       <div class="row between wrap gap"><h3 class="h3">Rutina semanal</h3>${planToolbar(tpls)}</div>
       <p class="muted small">Un ejercicio por línea. Ej: <span class="mono">Sentadilla 4x12 — 60kg</span>. Deja vacío el día de descanso.</p>
-      <div class="grid2">${DAYS_ORDER.map((k) => `<label class="field"><span>${DAY_LABEL[k]}</span><textarea class="inp" rows="6" name="${k}">${esc(d.days?.[k] || "")}</textarea></label>`).join("")}
+      <div class="grid2">${DAYS_ORDER.map((k) => `<label class="field"><span class="row between">${DAY_LABEL[k]}<button type="button" class="link small" data-addex="${k}">${icon("plus")} Ejercicio</button></span><textarea class="inp" rows="6" name="${k}">${esc(d.days?.[k] || "")}</textarea></label>`).join("")}
         <label class="field"><span>Notas generales</span><textarea class="inp" rows="6" name="notes">${esc(d.notes || "")}</textarea></label></div>
       <button type="submit" class="btn btn-metal w100 lg" data-submit>${icon("check")} Guardar y notificar</button></form>`;
     const f = $("[data-f]", c);
     const read = () => ({ days: Object.fromEntries(DAYS_ORDER.map((k) => [k, f[k].value])), notes: f.notes.value });
+    // Agregar ejercicio de la biblioteca (el socio verá su imagen 3D junto al renglón)
+    $$("[data-addex]", c).forEach((b) => (b.onclick = async (ev) => {
+      ev.preventDefault();
+      const { pickExercise } = await import("../exercises.js");
+      const e = await pickExercise(); if (!e) return;
+      const t = f[b.dataset.addex];
+      t.value = (t.value.trim() ? t.value.replace(/\s+$/, "") + "\n" : "") + `${e.name} 3x12`;
+      t.focus(); t.setSelectionRange(t.value.length, t.value.length);
+    }));
     $("[data-tpl]", c)?.addEventListener("change", (e) => { const t = tpls.find((x) => x.id === e.target.value); if (!t) return; DAYS_ORDER.forEach((k) => (f[k].value = t.data.days?.[k] || "")); f.notes.value = t.data.notes || ""; });
     $("[data-save-tpl]", c).onclick = () => saveTemplate("routine", read());
     const apply = (text, dest, mode) => {
@@ -1222,7 +1273,7 @@ function pickClient(el, S, tab, text) {
     <div class="pick-grid mt" data-g></div>`;
   const draw = (q = "") => {
     $("[data-g]", el).innerHTML = all.filter((m) => !q || `${m.name} ${m.id}`.toLowerCase().includes(q.toLowerCase())).map((m) =>
-      `<a class="pick card reveal in" data-tilt="8" href="#/admin/cliente/${m.id}/${tab}"><div class="avatar">${m.avatar ? `<img src="${m.avatar}" alt="">` : esc(m.name[0])}</div><div><b>${esc(m.name)}</b><small class="mono muted">${m.id}</small></div></a>`).join("") || `<p class="muted">Sin clientes activos</p>`;
+      `<a class="pick card reveal in" data-tilt="8" href="#/admin/cliente/${m.id}/${tab}"><div class="avatar">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(m.name[0])}</div><div><b>${esc(m.name)}</b><small class="mono muted">${m.id}</small></div></a>`).join("") || `<p class="muted">Sin clientes activos</p>`;
     enhance(el);
   };
   $("[data-q]", el).oninput = (e) => draw(e.target.value);
@@ -1327,14 +1378,24 @@ async function releaseReservation(r) {
 async function healData(S) {
   try {
     const today = ymd();
-    const want = {};
-    S.reservations.filter((r) => r.date >= today && ["pendiente", "confirmada"].includes(r.status))
-      .forEach((r) => { const id = slotId(r.date, r.className, r.time); want[id] = (want[id] || 0) + 1; });
+    // Orden importante: primero los cupos, después las reservas. Si alguien reserva entre ambas lecturas,
+    // su cupo cambia y la transacción de abajo lo detecta y no lo toca (evita sobrecupo).
     const slots = await getDocs(query(collection(db, "slots"), where("date", ">=", today)));
+    const res = await getDocs(query(collection(db, "reservations"), where("date", ">=", today)));
+    const want = {};
+    res.docs.map((d) => d.data()).filter((r) => ["pendiente", "confirmada"].includes(r.status))
+      .forEach((r) => { const id = slotId(r.date, r.className, r.time); want[id] = (want[id] || 0) + 1; });
     let fixed = 0;
     for (const d of slots.docs) {
-      const n = want[d.id] || 0;
-      if ((d.data().n ?? -1) !== n) { await (n ? updateDoc(d.ref, { n }) : deleteDoc(d.ref)); fixed++; }
+      const n = want[d.id] || 0, seen = d.data().n ?? -1;
+      if (seen === n) continue;
+      const done = await runTransaction(db, async (tx) => {
+        const cur = await tx.get(d.ref);
+        if (!cur.exists() || (cur.data().n ?? -1) !== seen) return false; // cambió mientras tanto
+        n ? tx.update(d.ref, { n }) : tx.delete(d.ref);
+        return true;
+      }).catch(() => false);
+      if (done) fixed++;
     }
     const logins = await getDocs(collection(db, "logins"));
     let orphans = 0;

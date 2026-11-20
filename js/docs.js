@@ -1,5 +1,5 @@
 // Exportar e importar rutinas / dietas (PDF, Excel, CSV, Word, texto, imagen)
-import { CONFIG, toast, fmtDate, ymd } from "./ui.js";
+import { CONFIG, toast, fmtDate, ymd, saveBlob } from "./ui.js";
 
 const LIBS = {
   jspdf: "https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js",
@@ -45,8 +45,7 @@ const titleOf = (kind) => (kind === "routine" ? "Rutina de entrenamiento" : "Pla
 const fileName = (kind, member, ext) => `${kind === "routine" ? "rutina" : "dieta"}-${slug(member?.name || "cliente")}-${ymd()}.${ext}`;
 
 function download(blob, name) {
-  const a = document.createElement("a"); a.href = URL.createObjectURL(blob); a.download = name; a.click();
-  setTimeout(() => URL.revokeObjectURL(a.href), 4000);
+  return saveBlob(blob, name);
 }
 async function logoDataUrl() {
   try {
@@ -69,7 +68,7 @@ export async function exportPlan(format, kind, data, member) {
       ws["!cols"] = [{ wch: 18 }, { wch: 70 }];
       const wb = X.utils.book_new();
       X.utils.book_append_sheet(wb, ws, kind === "routine" ? "Rutina" : "Dieta");
-      X.writeFile(wb, fileName(kind, member, "xlsx"));
+      await saveBlob(new Blob([X.write(wb, { bookType: "xlsx", type: "array" })], { type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet" }), fileName(kind, member, "xlsx"));
     } else if (format === "csv") {
       const q = (v) => `"${String(v ?? "").replace(/"/g, '""')}"`;
       download(new Blob(["﻿" + [head, ...rows].map((r) => r.map(q).join(",")).join("\n")], { type: "text/csv;charset=utf-8" }), fileName(kind, member, "csv"));
@@ -152,7 +151,7 @@ async function exportPDF(kind, data, member) {
     pdf.text(`${CONFIG.gymName} · ${CONFIG.phone || ""}`, 40, pdf.internal.pageSize.getHeight() - 20);
     pdf.text(`${i} / ${pages}`, W - 40, pdf.internal.pageSize.getHeight() - 20, { align: "right" });
   }
-  pdf.save(fileName(kind, member, "pdf"));
+  await saveBlob(pdf.output("blob"), fileName(kind, member, "pdf"));
 }
 
 /* ================= IMPORTAR (archivo → texto) ================= */

@@ -1,6 +1,6 @@
 // PDF de la rutina / dieta: se guarda tal cual (en partes, dentro de Firestore) y se previsualiza con pdf.js
 import { db, doc, getDoc, setDoc, deleteDoc, serverTimestamp } from "./firebase.js";
-import { esc, icon, toast } from "./ui.js";
+import { esc, icon, toast, saveBlob } from "./ui.js";
 import { loadScript } from "./docs.js";
 
 const CHUNK = 700000;           // caracteres base64 por documento (< 1 MB de Firestore)
@@ -53,6 +53,8 @@ export async function mountPdfViewer(host, { memberId, kind, meta, title = "Plan
     if (host.__pdfUrl) URL.revokeObjectURL(host.__pdfUrl);
     const url = (host.__pdfUrl = URL.createObjectURL(blob));
     const dl = host.querySelector("[data-dl]"); dl.href = url; dl.download = meta.name || `${title}.pdf`;
+    // En la app nativa el enlace de descarga no funciona: se comparte el archivo
+    dl.onclick = (e) => { if (window.Capacitor?.isNativePlatform?.()) { e.preventDefault(); saveBlob(blob, dl.download); } };
     host.querySelector("[data-full]").onclick = () => host.querySelector(".pdfv").classList.toggle("full");
     await loadScript("pdfjs");
     const lib = window.pdfjsLib;

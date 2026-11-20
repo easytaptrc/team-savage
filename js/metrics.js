@@ -193,8 +193,8 @@ export function beforeAfterHTML(photos) {
   const pairs = Object.entries(byLabel).filter(([, l]) => l.length > 1);
   if (!pairs.length) return "";
   return `<div class="ba-grid">${pairs.map(([label, l]) => `<div class="ba"><h4>${esc(label)}</h4><div class="ba-pair">
-    <figure><img src="${l[0].data}" alt=""><figcaption>Antes · ${fmtDate(l[0].date)}</figcaption></figure>
-    <figure><img src="${l.at(-1).data}" alt=""><figcaption>Ahora · ${fmtDate(l.at(-1).date)}</figcaption></figure></div></div>`).join("")}</div>`;
+    <figure><img src="${esc(l[0].data)}" alt=""><figcaption>Antes · ${fmtDate(l[0].date)}</figcaption></figure>
+    <figure><img src="${esc(l.at(-1).data)}" alt=""><figcaption>Ahora · ${fmtDate(l.at(-1).date)}</figcaption></figure></div></div>`).join("")}</div>`;
 }
 
 /** Ficha general del cliente (solo lectura) */

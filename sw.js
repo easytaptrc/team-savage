@@ -1,7 +1,7 @@
 // Service Worker: caché offline + notificaciones push (FCM)
-const CACHE = "ts-v9";
+const CACHE = "ts-v11";
 const ASSETS = [
-  "./", "index.html", "css/styles.css", "js/app.js", "js/ui.js", "js/firebase.js", "js/metrics.js", "js/docs.js", "js/reminders.js", "js/pdfplan.js", "js/install.js", "js/wallet.js",
+  "./", "index.html", "css/styles.css", "js/app.js", "js/ui.js", "js/firebase.js", "js/metrics.js", "js/docs.js", "js/reminders.js", "js/pdfplan.js", "js/install.js", "js/wallet.js", "js/exercises.js",
   "js/views/home.js", "js/views/reserva.js", "js/views/pases.js", "js/views/team.js", "js/views/client.js", "js/views/admin.js",
   "assets/logo.jpg", "assets/fondo.jpg", "assets/icon-192.png", "assets/icon-512.png", "assets/apple-touch-icon.png", "manifest.json",
 ];
@@ -19,8 +19,14 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(e.request.url);
   if (e.request.method !== "GET" || url.origin !== location.origin) return;
   e.respondWith(
-    fetch(e.request).then((res) => { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return res; })
-      .catch(() => caches.match(e.request).then((r) => r || caches.match("index.html")))
+    fetch(e.request).then((res) => {
+      // Solo se guardan respuestas correctas (un 404/500 nunca reemplaza la copia buena)
+      if (res.ok && res.type === "basic") { const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); }
+      return res;
+    })
+      // Sin conexión: la copia guardada; index.html solo para abrir páginas (nunca en lugar de un .js o imagen)
+      .catch(() => caches.match(e.request, { ignoreSearch: e.request.mode === "navigate" })
+        .then((r) => r || (e.request.mode === "navigate" ? caches.match("index.html") : Response.error())))
   );
 });
 

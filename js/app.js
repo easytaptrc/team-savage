@@ -1,6 +1,6 @@
 // Router principal de la app
 import { auth, onAuthStateChanged, isAdminUser } from "./firebase.js";
-import { loadConfig, enhance } from "./ui.js";
+import { loadConfig, enhance, IS_NATIVE } from "./ui.js";
 
 const views = {
   home: () => import("./views/home.js"),
@@ -18,14 +18,15 @@ let ready = false;
 function parse() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [a, b, c] = parts;
-  if (!a) return { view: "home" };
+  // En la app nativa no hay portada: se abre directo en el Team
+  if (!a) return IS_NATIVE ? { view: "team", mode: "login" } : { view: "home" };
   if (a === "reserva") return { view: "reserva" };
   if (a === "pases") return { view: "pases" };
   if (a === "confirmar") return { view: "pases", confirm: decodeURIComponent(b || "") };
   if (a === "team") return { view: "team", mode: b === "crear" ? "crear" : "login" };
   if (a === "app") return { view: "client", section: b || "inicio", arg: c };
   if (a === "admin") return { view: "admin", section: b || "inicio", arg: c };
-  return { view: "home" };
+  return IS_NATIVE ? { view: "team", mode: "login" } : { view: "home" };
 }
 
 async function route() {
@@ -69,7 +70,7 @@ window.addEventListener("hashchange", route);
 })();
 
 // PWA
-if ("serviceWorker" in navigator) {
+if ("serviceWorker" in navigator && !IS_NATIVE) {
   window.addEventListener("load", () => navigator.serviceWorker.register("sw.js").catch((e) => console.warn("SW", e)));
 }
 let deferredInstall = null;

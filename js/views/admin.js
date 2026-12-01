@@ -18,12 +18,14 @@ import { exportPlan, fileToText, parseRoutine, parseDiet, IMPORT_ACCEPT, DAYS_OR
 import { needsConfirmation, shouldRelease } from "../reminders.js";
 import { slotId } from "./reserva.js";
 import { uploadPlanPdf, removePlanPdf, mountPdfViewer, MAX_PDF_MB } from "../pdfplan.js";
+import { posSection, inventorySection, cashSection, backupSection } from "./pos.js";
 
 const NAV = [
   ["inicio", "home", "Inicio"], ["reservas", "calendar", "Reservas"], ["clientes", "users", "Clientes"],
   ["progreso", "chart", "Progreso"], ["rutinas", "dumbbell", "Planes / Rutinas"], ["dietas", "apple", "Dietas"],
   ["chat", "chat", "Chat"], ["reportes", "list", "Reportes"], ["ingresos", "money", "Ingresos"],
-  ["avisos", "megaphone", "Avisos"], ["config", "cog", "Configuración"],
+  ["pos", "cart", "Punto de venta"], ["inventario", "box", "Inventario"], ["caja", "receipt", "Caja y ganancias"],
+  ["avisos", "megaphone", "Avisos"], ["respaldos", "archive", "Respaldos"], ["config", "cog", "Configuración"],
 ];
 const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
 
@@ -90,6 +92,9 @@ export async function render(root, r) {
     badge(root, "chat", S.chats.reduce((a, c) => a + (Number(c.unreadAdmin) || 0), 0));
     if (S.section === "chat" && !S.sub) rerender();
   }));
+  S.unsubs.push(onSnapshot(collection(db, "products"), (snap) => {
+    badge(root, "inventario", snap.docs.filter((d) => { const p = d.data(); return p.active !== false && (p.stock || 0) <= (p.minStock || 0); }).length);
+  }, () => {}));
   S.unsubs.push(listenNotifications("admin", (list) => {
     S.notifs = list;
     const n = list.filter((x) => !x.read).length;
@@ -102,6 +107,8 @@ export async function render(root, r) {
 
   async function show(section, arg, soft = false) {
     // Evita redibujar si el usuario está escribiendo en un formulario
+    // Las secciones del POS ya escuchan sus propios datos: tras dibujarse una vez no se redibujan por cambios de socios/reservas
+    if (soft && ["pos", "inventario", "caja", "respaldos"].includes(section) && S.drawn === section) return;
     if (soft && (S.editing || (document.activeElement && root.contains(document.activeElement) && document.activeElement.matches("input,textarea,select")))) return;
     S.section = section; S.arg = arg;
     if (!soft) { S.sub?.(); S.sub = null; S.editing = false; }
@@ -113,6 +120,7 @@ export async function render(root, r) {
     const fn = SECTIONS[section] || SECTIONS.inicio;
     const y = window.scrollY;
     await fn(body, S, arg, soft);
+    S.drawn = section;
     enhance(body);
     if (soft) window.scrollTo(0, y);
   }
@@ -477,6 +485,10 @@ async function completeReservation(S, r) {
 
 /* ================= SECCIONES ================= */
 const SECTIONS = {
+  pos: (el, S) => posSection(el, S),
+  inventario: (el, S) => inventorySection(el, S),
+  caja: (el, S) => cashSection(el, S),
+  respaldos: (el, S) => backupSection(el, S),
   async inicio(el, S) {
     const today = ymd();
     const todays = S.reservations.filter((r) => r.date === today && r.status !== "cancelada").sort((a, b) => a.time.localeCompare(b.time));

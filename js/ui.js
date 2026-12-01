@@ -127,7 +127,8 @@ const validDate = (d) => d instanceof Date && !isNaN(d.getTime());
 export const fmtDate = (d) => { d = typeof d === "string" ? parseYmd(d) : toDate(d); return validDate(d) ? `${d.getDate()} ${MONTHS[d.getMonth()].slice(0, 3)} ${d.getFullYear()}` : "—"; };
 export const fmtDateTime = (t) => { const d = toDate(t); return validDate(d) ? `${fmtDate(d)} · ${pad(d.getHours())}:${pad(d.getMinutes())}` : "—"; };
 export const fmtTime = (hhmm) => { const [h, m] = String(hhmm || "").split(":").map(Number); return Number.isFinite(h) && Number.isFinite(m) ? `${((h + 11) % 12) + 1}:${pad(m)} ${h < 12 ? "AM" : "PM"}` : "—"; };
-export const money = (n) => "$" + Number(n || 0).toLocaleString("es-MX", { minimumFractionDigits: 0, maximumFractionDigits: 2 });
+// Sin centavos cuando es cerrado ($950); con dos decimales cuando no ($15.50)
+export const money = (n) => { const v = Math.round(Number(n || 0) * 100) / 100; return (v < 0 ? "-$" : "$") + Math.abs(v).toLocaleString("es-MX", { minimumFractionDigits: Number.isInteger(v) ? 0 : 2, maximumFractionDigits: 2 }); };
 export const daysSince = (t) => { const d = toDate(t); return d ? Math.floor((Date.now() - d.getTime()) / 864e5) : Infinity; };
 export const timeAgo = (t) => {
   const d = toDate(t); if (!d) return "";
@@ -337,6 +338,12 @@ const ICONS = {
   bell: '<path d="M6 17V11a6 6 0 0 1 12 0v6l1.5 2h-15L6 17z"/><path d="M10 21h4"/>',
   chart: '<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/>',
   apple: '<path d="M12 7.5c-1-1.7-3.9-2.3-5.6-.6C4.3 9 4.8 13.6 7 17c1.4 2.1 2.6 3 3.6 2.7.7-.2 1-.6 1.4-.6s.7.4 1.4.6c1 .3 2.2-.6 3.6-2.7 2.2-3.4 2.7-8 .6-10.1-1.7-1.7-4.6-1.1-5.6.6z"/><path d="M12 7.5c0-2 1-3.8 3-4.5"/>',
+  cart: '<circle cx="9" cy="20" r="1.4"/><circle cx="18" cy="20" r="1.4"/><path d="M2.5 3.5h3l2.4 11.2a1.5 1.5 0 0 0 1.5 1.2h8.4a1.5 1.5 0 0 0 1.5-1.1L21 8H6.6"/>',
+  box: '<path d="M3.5 7.5 12 3l8.5 4.5v9L12 21l-8.5-4.5v-9z"/><path d="M3.5 7.5 12 12l8.5-4.5M12 12v9"/>',
+  receipt: '<path d="M6 3h12v18l-2-1.5L14 21l-2-1.5L10 21l-2-1.5L6 21V3z"/><path d="M9 8h6M9 11.5h6M9 15h4"/>',
+  printer: '<path d="M7 9V3.5h10V9"/><rect x="3.5" y="9" width="17" height="8" rx="2"/><path d="M7 14.5h10V21H7z"/>',
+  minus: '<path d="M5 12h14"/>', archive: '<rect x="3" y="4" width="18" height="4.5" rx="1"/><path d="M5 8.5V20h14V8.5M10 12.5h4"/>',
+  barcode: '<path d="M4 5v14M7 5v14M10.5 5v14M13 5v14M16.5 5v14M20 5v14"/>',
   grid: '<rect x="3.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.6"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.6"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.6"/>',
   dumbbell: '<path d="M6.5 7v10M17.5 7v10M3.5 9.5v5M20.5 9.5v5M6.5 12h11"/>',
   chat: '<path d="M4 5h16v11H9l-5 4V5z"/><path d="M8 9.5h8M8 12.5h5"/>',

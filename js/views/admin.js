@@ -863,10 +863,11 @@ const SECTIONS = {
         <div class="card reveal"><h3 class="h3">Servicios y cupo</h3><div data-classes></div><button type="button" class="btn btn-ghost sm" data-add-class>${icon("plus")} Agregar servicio</button></div>
         <div class="card reveal"><h3 class="h3">Planes y precios</h3><div data-plans></div><button type="button" class="btn btn-ghost sm" data-add-plan>${icon("plus")} Agregar plan</button></div>
         <div class="card reveal"><h3 class="h3">App móvil (Team)</h3>
-          <p class="muted small">Los socios del Team usan la app. Al entrar a «Team» desde la página web verán los botones de descarga.</p>
+          <p class="muted small">Mientras la app no esté en las tiendas, el Team funciona completo en la página web.</p>
+          <label class="check"><input type="checkbox" name="teamAppGate" ${C.teamAppGate === true ? "checked" : ""}><span></span>Mostrar el aviso «El Team vive en la app» con los botones de descarga</label>
           <label class="field"><span>Enlace de App Store (iPhone)</span><input class="inp" name="appStoreUrl" value="${esc(C.appStoreUrl || "")}" placeholder="https://apps.apple.com/…"></label>
           <label class="field"><span>Enlace de Google Play (Android)</span><input class="inp" name="playStoreUrl" value="${esc(C.playStoreUrl || "")}" placeholder="https://play.google.com/store/apps/details?id=…"></label>
-          <label class="check"><input type="checkbox" name="teamWeb" ${C.teamWeb !== false ? "checked" : ""}><span></span>Permitir también entrar al Team desde el navegador</label>
+          <label class="check"><input type="checkbox" name="teamWeb" ${C.teamWeb !== false ? "checked" : ""}><span></span>Con el aviso activo, permitir también «Continuar en el navegador»</label>
         </div>
         <div class="card reveal wallet-cfg" data-wallet-cfg><h3 class="h3">Wallet (pases de reserva)</h3><div class="center pad"><span class="spinner"></span></div></div>
       </div>
@@ -906,7 +907,7 @@ const SECTIONS = {
         colors: { bg: f.c_bg.value, surface: f.c_surface.value, accent: f.c_accent.value, text: f.c_text.value },
         hours, closedDays: $$("input[name=cd]:checked", f).map((i) => Number(i.value)),
         classes: C.classes.filter((c) => c.name), plans: C.plans.filter((p) => p.name), autoBlockDefault: Number(f.autoBlockDefault.value) || 0, servicesVersion: 2,
-        appStoreUrl: f.appStoreUrl.value.trim(), playStoreUrl: f.playStoreUrl.value.trim(), teamWeb: f.teamWeb.checked,
+        appStoreUrl: f.appStoreUrl.value.trim(), playStoreUrl: f.playStoreUrl.value.trim(), teamWeb: f.teamWeb.checked, teamAppGate: f.teamAppGate.checked,
         updatedAt: serverTimestamp(),
       };
       const btn = $(".save-bar .btn-metal", f); setBusy(btn, true, "Guardando…");

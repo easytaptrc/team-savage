@@ -8,7 +8,7 @@ import { CONFIG, $, esc, icon, toast, setBusy, effectiveStatus, notify, IS_NATIV
 
 const normId = (s) => String(s || "").trim().toUpperCase().replace(/\s+/g, "");
 
-// En la web, el Team invita a descargar la app (las reservas siguen siendo sin app)
+// Aviso opcional en la web: invita a descargar la app (se activa en Configuración → App móvil)
 function webGate(root, rerender) {
   const ios = /iphone|ipad|ipod/i.test(navigator.userAgent), android = /android/i.test(navigator.userAgent);
   const badge = (url, store, sub) => url
@@ -37,7 +37,8 @@ const storeIcon = (s) => s === "apple"
   : `<svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M4 2.6c-.3.3-.5.8-.5 1.4v16c0 .6.2 1.1.5 1.4l9-9.4-9-9.4zm10.3 10.8 2.6 2.7-11.4 6.5 8.8-9.2zm0-2.8L5.5 1.4l11.4 6.5-2.6 2.7zm3.8-1.9 3 1.7c.9.5.9 1.3 0 1.8l-3 1.7-2.9-2.6 2.9-2.6z"/></svg>`;
 
 export async function render(root, r) {
-  if (!IS_NATIVE && !sessionStorage.getItem("ts_team_web")) return webGate(root, () => render(root, r));
+  // El aviso «El Team vive en la app» solo aparece si el coach lo activa en Configuración (cuando la app ya esté en las tiendas)
+  if (!IS_NATIVE && CONFIG.teamAppGate === true && !sessionStorage.getItem("ts_team_web")) return webGate(root, () => render(root, r));
   const crear = r.mode === "crear";
   const coachWa = CONFIG.whatsapp ? `https://wa.me/${CONFIG.whatsapp.replace(/\D/g, "")}?text=${encodeURIComponent("Hola coach, olvidé mi contraseña del Team. Mi ID es: ")}` : "#";
   root.innerHTML = `

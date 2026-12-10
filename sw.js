@@ -1,5 +1,5 @@
 // Service Worker: caché offline + notificaciones push (FCM)
-const CACHE = "ts-v21";
+const CACHE = "ts-v22";
 const ASSETS = [
   "./", "index.html", "css/styles.css", "css/gnx.css", "js/permisos.js", "js/app.js", "js/ui.js", "js/firebase.js", "js/metrics.js", "js/docs.js", "js/reminders.js", "js/pdfplan.js", "js/install.js", "js/wallet.js", "js/exercises.js", "js/views/pos.js",
   "js/views/home.js", "js/views/reserva.js", "js/views/pases.js", "js/views/team.js", "js/views/client.js", "js/views/admin.js",

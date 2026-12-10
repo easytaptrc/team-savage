@@ -1,0 +1,127 @@
+/* =========================================================
+   GNXYZ — sistema visual alineado con gnxpeptidos.com
+   Archivo + JetBrains Mono · negro #080808 · blanco cálido #f7f7f5 · brillo violeta
+   (se carga después de styles.css y solo sobreescribe)
+   ========================================================= */
+:root {
+  --bg: #080808;
+  --surface: #0f0f11;
+  --accent: #f7f7f5;
+  --text: #f7f7f5;
+  --muted: #a4a4ab;
+  --line: rgba(255,255,255,.1);
+  --line-2: rgba(255,255,255,.2);
+  --surface-2: #16161a;
+  --violet: #8b6dff;
+  --violet-2: #5b8bff;
+  --metal: #f7f7f5;
+  --on-metal: #080808;
+  --r: 18px; --r-s: 12px;
+  --shadow: 0 1px 0 rgba(255,255,255,.04) inset, 0 24px 48px -24px rgba(0,0,0,.9);
+  --ease: cubic-bezier(.22,1,.36,1);
+  --font: "Archivo", "Inter", system-ui, sans-serif;
+  --display: "Archivo", "Inter", system-ui, sans-serif;
+  --mono: "JetBrains Mono", ui-monospace, monospace;
+}
+body { font-family: var(--font); letter-spacing: -.005em; }
+
+/* ---------- Fondo: aurora violeta/azul ---------- */
+.bg-glow {
+  width: 80vmax; height: 80vmax; top: -38vmax;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--violet) 22%, transparent), transparent 72%);
+  filter: blur(20px);
+}
+.bg-layer::after {
+  content: ""; position: absolute; width: 60vmax; height: 60vmax; right: -22vmax; bottom: -26vmax; border-radius: 50%;
+  background: radial-gradient(closest-side, color-mix(in srgb, var(--violet-2) 14%, transparent), transparent 72%);
+  animation: breathe 12s ease-in-out infinite reverse;
+}
+.bg-grid { opacity: .18; }
+
+/* ---------- Tipografía ---------- */
+.title { font-family: var(--display); font-weight: 700; letter-spacing: -.035em; background: none; color: var(--text); filter: none; }
+.h2 { font-weight: 700; letter-spacing: -.02em; }
+.h3 { font: 500 11px/1.4 var(--mono); letter-spacing: .14em; color: var(--muted); }
+.admin-top h1, .client-hero h2, .profile h3, .sub-head h2 { font-weight: 700; letter-spacing: -.025em; }
+.kpi b, .kpis b, .mcard b, .pay-sum b, .pos-totals .kv.big b { font-weight: 600; letter-spacing: -.03em; }
+.banner b { background: none; color: var(--text); letter-spacing: -.03em; }
+.tagline, .quote { font-family: var(--mono); font-weight: 500; font-size: 11px; letter-spacing: .14em; }
+.eyebrow { display: inline-flex; align-items: center; gap: 10px; margin: 0; font: 500 11px/1 var(--mono); letter-spacing: .14em; text-transform: uppercase; color: #bcbcc1; }
+.eyebrow i { width: 18px; height: 1px; background: currentColor; opacity: .5; }
+
+/* ---------- Tarjetas ---------- */
+.card { background: linear-gradient(180deg, rgba(255,255,255,.025), rgba(255,255,255,.01)), var(--surface); border-color: var(--line); }
+.card::before { background: linear-gradient(160deg, rgba(255,255,255,.12), transparent 30%, transparent 75%, color-mix(in srgb, var(--violet) 18%, transparent)); }
+
+/* ---------- Botones tipo píldora ---------- */
+.btn { border-radius: 999px; text-transform: none; letter-spacing: 0; font-weight: 500; font-size: 13.5px; padding: 0 20px; background: transparent; border: .8px solid var(--line-2); }
+.btn:hover { border-color: rgba(255,255,255,.45); background: rgba(255,255,255,.04); }
+.btn.sm { font-size: 12.5px; padding: 0 14px; }
+.btn.lg { font-size: 15px; }
+.btn-metal { background: #f7f7f5; color: #080808; border-color: #f7f7f5; text-shadow: none;
+  box-shadow: 0 10px 30px -12px color-mix(in srgb, var(--violet) 60%, transparent); }
+.btn-metal::after { background: linear-gradient(105deg, transparent 35%, rgba(139,109,255,.28) 50%, transparent 65%); }
+.btn-metal:hover { background: #fff; border-color: #fff; box-shadow: 0 14px 40px -12px color-mix(in srgb, var(--violet) 80%, transparent); }
+.btn-metal:active { transform: translateY(1px) scale(.985); box-shadow: none; }
+.btn-text { border: 0; background: none; }
+.icon-btn { border-radius: 999px; }
+.avatar { background: #f7f7f5; color: #080808; }
+.seg button.on, .seg .on { background: #f7f7f5; color: #080808; }
+:focus-visible { outline: 2px solid color-mix(in srgb, var(--violet) 80%, #fff); outline-offset: 2px; }
+::selection { background: var(--violet); color: #fff; }
+
+/* =========================================================
+   PORTADA 3D
+   ========================================================= */
+.cover-page { background: #080808; }
+.cover-col { background: #080808; box-shadow: 0 0 120px 40px #080808; }
+.cover-media { perspective: 1100px; overflow: hidden; }
+.cover-stage {
+  --mx: 0; --my: 0;
+  position: relative; transform-style: preserve-3d;
+  animation: stageIn 2.4s var(--ease) both;
+}
+@keyframes stageIn { from { opacity: 0; transform: translateZ(-260px) rotateX(16deg); filter: blur(12px) brightness(.4); } }
+.cover-tilt {
+  position: relative; transform-style: preserve-3d; will-change: transform;
+  transform: rotateY(calc(var(--mx) * 6deg)) rotateX(calc(var(--my) * -5deg)) translate3d(calc(var(--mx) * -14px), calc(var(--my) * -10px), 0);
+}
+.cover-media img {
+  animation: kenburns 26s ease-in-out 2.4s infinite alternate;
+  transform-origin: 50% 38%;
+}
+@keyframes kenburns { from { transform: scale(1.02); } to { transform: scale(1.1) translateY(-1.2%); } }
+/* Brillo que sigue al cursor / inclinación */
+.cover-sheen {
+  position: absolute; inset: 0; pointer-events: none; mix-blend-mode: soft-light;
+  background: radial-gradient(60% 45% at calc(50% + var(--mx) * 30%) calc(35% + var(--my) * 25%), rgba(255,255,255,.35), transparent 70%);
+  -webkit-mask-image: linear-gradient(to bottom, #000 60%, transparent 95%); mask-image: linear-gradient(to bottom, #000 60%, transparent 95%);
+}
+/* Portada: sin violeta sobre la foto; solo un brillo muy tenue al fondo (detrás de la imagen) */
+.cover-aurora { display: none; }
+.cover-page::before { content: ""; position: fixed; inset: 0; z-index: -1; pointer-events: none;
+  background: radial-gradient(50% 40% at 50% 100%, rgba(139,109,255,.07), transparent 70%); }
+
+.cover-content { gap: 0; }
+.cover-eyebrow { margin-bottom: 16px; padding: 8px 14px; border-radius: 999px; color: #e4e4e7; background: rgba(8,8,8,.62); border: .8px solid rgba(255,255,255,.12); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); }
+.pill-main {
+  width: auto; min-width: 250px; height: 58px; padding: 0 10px 0 30px; grid-template-columns: 1fr 44px; gap: 14px;
+  background: #f7f7f5; color: #080808; border: 0; -webkit-backdrop-filter: none; backdrop-filter: none;
+  box-shadow: 0 0 0 1px rgba(255,255,255,.4), 0 14px 40px -14px rgba(0,0,0,.9), 0 0 36px -10px rgba(255,255,255,.28);
+}
+.pill-main:hover { background: #fff; box-shadow: 0 0 0 1px #fff, 0 16px 44px -12px rgba(0,0,0,.9), 0 0 48px -8px rgba(255,255,255,.4); }
+.pill-main .pill-label { font: 600 14px/1 var(--font); letter-spacing: .02em; text-transform: none; padding: 0; text-align: left; }
+.pill-main .pill-arrow { width: 40px; height: 40px; border-radius: 50%; display: grid; place-items: center; background: #080808; color: #f7f7f5; }
+.pill-main .pill-arrow .ic { width: 18px; height: 18px; }
+.pill-ghost { margin-top: 12px; height: 42px; padding: 0 20px; border: .8px solid rgba(255,255,255,.22); color: #d4d4d8; }
+.pill-ghost .pill-label { font: 500 11px/1 var(--mono); letter-spacing: .14em; padding: 0; }
+.pill-ghost:hover { border-color: rgba(255,255,255,.55); color: #fff; }
+.foot-loc span { font-family: var(--mono); letter-spacing: .16em; font-size: 9px; }
+.cover-install, .cover-bell { border-radius: 999px; }
+@media (prefers-reduced-motion: reduce) { .cover-stage, .cover-media img, .cover-aurora { animation: none !important; } .cover-tilt { transform: none; } }
+
+/* Barra de guardar en teléfono: los botones se acomodan sin cortarse */
+.save-bar { flex-wrap: wrap; }
+.save-bar .btn { flex: 1 1 auto; white-space: normal; }
+/* En la portada no se ve el brillo violeta del fondo general */
+body:has(.cover-page) .bg-layer { display: none; }

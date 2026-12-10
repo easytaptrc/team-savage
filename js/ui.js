@@ -18,7 +18,7 @@ export const DEFAULT_CONFIG = {
   mapsUrl: "",
   cover: "assets/fondo.jpg",
   links: { instagram: "https://instagram.com/", tiktok: "https://tiktok.com/", youtube: "https://youtube.com/", facebook: "" },
-  colors: { bg: "#050505", surface: "#121212", accent: "#e9e9e9", text: "#f2f2f2" },
+  colors: { bg: "#080808", surface: "#0f0f11", accent: "#f7f7f5", text: "#f7f7f5" },
   classes: [
     { name: "Asesoría personal", capacity: 1 },
     { name: "Asesoría online", capacity: 5 },
@@ -66,6 +66,9 @@ function deepMerge(a, b) {
 
 export function applyTheme() {
   const r = document.documentElement.style;
+  // La paleta anterior (plata) se muestra con la paleta GNX nueva
+  const c = CONFIG.colors;
+  if (c.bg === "#050505" && c.surface === "#121212" && c.accent === "#e9e9e9" && c.text === "#f2f2f2") CONFIG.colors = { bg: "#080808", surface: "#0f0f11", accent: "#f7f7f5", text: "#f7f7f5" };
   r.setProperty("--bg", CONFIG.colors.bg);
   r.setProperty("--surface", CONFIG.colors.surface);
   r.setProperty("--accent", CONFIG.colors.accent);

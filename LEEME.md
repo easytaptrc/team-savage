@@ -95,3 +95,34 @@ En iPhone las push web solo funcionan si la app se **instala** en la pantalla de
 - Las fotos de progreso y el logo se comprimen y se guardan en Firestore (no requiere Firebase Storage).
 - "Eliminar cliente" borra sus datos; su cuenta de acceso queda inutilizable (no se puede reutilizar sin un ID nuevo).
 - Apple/Google Wallet nativos requieren un servidor con certificados de Apple/Google; por eso el pase se guarda como imagen.
+
+## Notificaciones y recordatorios de citas
+- **Campana en el inicio** para activar notificaciones. La primera vez (y la primera vez que abren la app instalada)
+  aparece el mensaje "Activa las notificaciones". También aparece la primera vez que el socio entra a su panel.
+- **Política de recordatorios** (hora de Torreón):
+  - Cita **antes de las 2:00 pm** → un día antes a las **8:00 pm** "Confirma tu asistencia" (con botón Confirmar).
+    Si no confirma, otro aviso a las **9:00 pm**. Si a las **10:00 pm** sigue sin confirmar, **se libera la cita**.
+  - Cita **de las 2:00 pm en adelante** → recordatorio a las **8:00 am** del mismo día.
+  - Si reservó después de las 8:00 pm para el día siguiente, no se le pide confirmación.
+  - Los horarios están en `js/reminders.js` y `functions/index.js` (POLICY).
+- **Confirmar:** botón en la notificación (sin abrir la app), tarjeta en el inicio, en "Mis pases" y en el panel del socio.
+
+### Para que lleguen con la app cerrada (necesario para los avisos de 8 pm / 9 pm / 8 am)
+1. Firebase → Configuración del proyecto → **Cloud Messaging** → Certificados push web → **Generar par de claves**.
+   Copia la clave pública en `VAPID_KEY` de `js/firebase.js` y vuelve a subir la carpeta `publicar`.
+2. Cambia el proyecto al **plan Blaze** (pago por uso; el uso de un gym normalmente queda en la capa gratuita).
+3. Despliega las funciones:
+   ```
+   npm i -g firebase-tools
+   firebase login
+   cd functions && npm install && cd ..
+   firebase deploy --only functions --project teamsavge-2eff8
+   ```
+Sin esto, la app igual muestra "Confirma tu asistencia" al abrirla y el panel del coach libera las citas no confirmadas
+cuando está abierto, pero no llegan avisos con el teléfono bloqueado.
+En iPhone las notificaciones solo funcionan con la app agregada a la pantalla de inicio (iOS 16.4+).
+
+## Escribir el plan / PDF del plan
+- En Rutina y Dieta del cliente hay un cuadro para **escribir o pegar el plan completo**: detecta los días
+  (Lunes… / Día 1…) o las comidas (Desayuno, Colación, Comida, Cena…) y lo divide automáticamente, con vista previa.
+- **PDF del plan:** se sube tal cual (hasta 5 MB) y el cliente lo ve dentro de su app (páginas) y lo puede descargar.

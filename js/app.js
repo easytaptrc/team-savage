@@ -1,5 +1,5 @@
 // Router principal de la app
-import { auth, onAuthStateChanged, isAdminUser } from "./firebase.js";
+import { auth, onAuthStateChanged, isAdminUser, isPanelUser } from "./firebase.js";
 import { loadConfig, enhance, IS_NATIVE } from "./ui.js";
 
 const views = {
@@ -33,9 +33,11 @@ async function route() {
   if (!ready) return;
   const r = parse();
   // Protección de rutas
-  if (r.view === "client" && (!user || isAdminUser(user))) return go("#/team");
-  if (r.view === "team" && user && !isAdminUser(user)) return go("#/app");
-  if (r.view === "admin" && user && !isAdminUser(user)) r.section = "login";
+  // Dueño y personal usan el panel; los socios usan el Team
+  if (r.view === "client" && user && isPanelUser(user)) return go("#/admin");
+  if (r.view === "client" && !user) return go("#/team");
+  if (r.view === "team" && user && !isPanelUser(user)) return go("#/app");
+  if (r.view === "admin" && user && !isPanelUser(user)) r.section = "login";
   if (r.view === "admin" && !user) r.section = "login";
 
   const root = document.getElementById("app");

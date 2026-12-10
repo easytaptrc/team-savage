@@ -9,6 +9,7 @@ import {
   money, barChart, compressImage, enhance, saveBlob, waLink, gymNow,
 } from "../ui.js";
 
+import { can as canRole } from "../permisos.js";
 /* ---------- utilidades ---------- */
 export const cents = (n) => Math.round((Number(String(n ?? "").replace(",", ".")) || 0) * 100);
 const pesos = (c) => Math.round(c) / 100;
@@ -106,6 +107,8 @@ export async function sessionSummary(sessionId) {
   };
 }
 
+// El personal sin permiso de "ganancias" no ve costos ni ganancias
+let SHOW_PROFIT = true;
 function summaryRows(c) {
   const row = (l, v, cls = "") => `<div class="kv ${cls}"><span>${l}</span><b>${v}</b></div>`;
   const neg = (v) => (v ? "−" + $c(v) : $c(0));
@@ -120,11 +123,11 @@ function summaryRows(c) {
     ${row("Ventas con tarjeta", $c(c.tarjeta))}
     ${row("Ventas por transferencia", $c(c.transferencia))}
     ${row("Total vendido", $c(c.total), "strong")}
-    ${row("Costo de lo vendido", neg(c.cost))}
+    ${SHOW_PROFIT ? `${row("Costo de lo vendido", neg(c.cost))}
     ${row("Ganancia bruta", $c(c.profit))}
     ${row("Gastos pagados de caja", neg(c.expAll))}
     ${row("Ganancia del turno", $c(c.net), "strong")}
-    <p class="small muted">Otros gastos (renta, transferencias…) se descuentan en «Ganancias».</p>`;
+    <p class="small muted">Otros gastos (renta, transferencias…) se descuentan en «Ganancias».</p>` : ""}`;
 }
 
 async function closeCashDialog(sessionId, onDone) {
@@ -554,10 +557,11 @@ export async function inventorySection(el, S) {
   el.innerHTML = `<div class="row between wrap gap">
       <div class="row gap-s wrap"><div class="input sm">${icon("search")}<input data-q placeholder="Buscar producto, marca o código" value="${esc(S.invQ || "")}"></div>
       <div class="seg">${[["todos", "Todos"], ["bajo", "Bajo stock"], ["agotado", "Agotados"], ["inactivo", "Inactivos"]].map(([k, l]) => `<button data-f="${k}" class="${S.invF === k ? "on" : ""}">${l}</button>`).join("")}</div></div>
-      <div class="row gap-s"><button class="btn btn-ghost" data-csv>${icon("download")} CSV</button><button class="btn btn-metal" data-new>${icon("plus")} Nuevo producto</button></div></div>
+      <div class="row gap-s"><button class="btn btn-ghost" data-csv>${icon("download")} CSV</button>${canRole(S.role, "inventario_editar") ? `<button class="btn btn-metal" data-new>${icon("plus")} Nuevo producto</button>` : ""}</div></div>
     <div class="kpi-grid mt" data-kpis></div>
     <div class="card table-wrap mt reveal"><table class="table"><thead><tr><th>Producto</th><th>Código</th><th class="r">Costo</th><th class="r">Precio</th><th class="r">Margen</th><th class="r">Existencia</th><th></th></tr></thead><tbody data-rows><tr><td colspan="7" class="center pad"><span class="spinner"></span></td></tr></tbody></table></div>`;
   let products = [];
+  const edit = canRole(S.role, "inventario_editar");
   const draw = () => {
     const q = norm(S.invQ);
     const list = products.filter((p) => (!q || norm(`${p.name} ${p.brand} ${p.sku} ${p.barcode} ${p.category}`).includes(q))
@@ -575,10 +579,10 @@ export async function inventorySection(el, S) {
         <td class="mono small">${esc(p.sku || "")}${p.barcode ? `<br><span class="muted">${esc(p.barcode)}</span>` : ""}</td>
         <td class="r">${money(p.cost)}</td><td class="r"><b>${money(p.price)}</b></td><td class="r ${margin < 0 ? "neg" : ""}">${margin}%</td>
         <td class="r"><span class="chip-mini ${(p.stock || 0) <= 0 ? "" : low ? "warn" : "ok"}">${p.stock || 0}</span></td>
-        <td class="actions"><button class="icon-btn sm" data-in="${esc(p.id)}" title="Entrada de mercancía">${icon("plus")}</button>
-          <button class="icon-btn sm" data-adj="${esc(p.id)}" title="Ajuste / merma">${icon("minus")}</button>
+        <td class="actions">${edit ? `<button class="icon-btn sm" data-in="${esc(p.id)}" title="Entrada de mercancía">${icon("plus")}</button>
+          <button class="icon-btn sm" data-adj="${esc(p.id)}" title="Ajuste / merma">${icon("minus")}</button>` : ""}
           <button class="icon-btn sm" data-kx="${esc(p.id)}" title="Movimientos">${icon("list")}</button>
-          <button class="icon-btn sm" data-ed="${esc(p.id)}" title="Editar">${icon("edit")}</button></td></tr>`;
+          ${edit ? `<button class="icon-btn sm" data-ed="${esc(p.id)}" title="Editar">${icon("edit")}</button>` : ""}</td></tr>`;
     }).join("") || `<tr><td colspan="7" class="center muted pad">${products.length ? "Sin resultados" : "Agrega tu primer producto con «Nuevo producto»"}</td></tr>`;
     const byId = (id) => products.find((p) => p.id === id);
     $$("[data-in]", el).forEach((b) => (b.onclick = () => stockDialog(byId(b.dataset.in), "entrada")));
@@ -588,7 +592,7 @@ export async function inventorySection(el, S) {
   };
   $("[data-q]", el).oninput = (e) => { S.invQ = e.target.value; draw(); };
   $$("[data-f]", el).forEach((b) => (b.onclick = () => { S.invF = b.dataset.f; $$("[data-f]", el).forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
-  $("[data-new]", el).onclick = () => productDialog(null, products);
+  $("[data-new]", el)?.addEventListener("click", () => productDialog(null, products));
   $("[data-csv]", el).onclick = () => csv(`inventario-${today()}`, ["Producto", "Marca", "Categoría", "SKU", "Código de barras", "Costo", "Precio", "Existencia", "Mínimo", "Activo"],
     products.map((p) => [p.name, p.brand, p.category, p.sku, p.barcode, p.cost, p.price, p.stock, p.minStock, p.active === false ? "No" : "Sí"]));
   S.sub?.();
@@ -730,8 +734,11 @@ async function kardexDialog(p) {
 
 /* ---------- SECCIÓN: Caja (corte, ventas, gastos, cortes anteriores, reporte) ---------- */
 export async function cashSection(el, S) {
-  S.cajaTab ??= "corte";
-  const TABS = [["corte", "Corte actual"], ["ventas", "Ventas"], ["gastos", "Gastos"], ["cortes", "Cortes anteriores"], ["reporte", "Ganancias"]];
+  SHOW_PROFIT = canRole(S.role, "ganancias");
+  const TABS = [["corte", "Corte actual", "pos"], ["ventas", "Ventas", ["pos", "pos_cancelar", "ganancias"]], ["gastos", "Gastos", "gastos"], ["cortes", "Cortes anteriores", "ganancias"], ["reporte", "Ganancias", "ganancias"]]
+    .filter(([, , ps]) => [].concat(ps).some((x) => canRole(S.role, x)));
+  if (!TABS.some(([k]) => k === S.cajaTab)) S.cajaTab = TABS[0]?.[0];
+  if (!S.cajaTab) { el.innerHTML = `<div class="card center muted">Sin permiso.</div>`; return; }
   el.innerHTML = `<div class="seg scroll">${TABS.map(([k, l]) => `<button data-t="${k}" class="${S.cajaTab === k ? "on" : ""}">${l}</button>`).join("")}</div><div class="mt" data-c><div class="center pad"><span class="spinner"></span></div></div>`;
   $$("[data-t]", el).forEach((b) => (b.onclick = () => { S.cajaTab = b.dataset.t; cashSection(el, S).then(() => enhance(el)); }));
   const C = $("[data-c]", el);
@@ -750,7 +757,7 @@ const CASH_TABS = {
     }
     const sum = await sessionSummary(st.openSession);
     C.innerHTML = `<div class="kpi-grid">${kpi("Vendido", $c(sum.c.total), "cart", `${sum.ok.length} venta(s) · ${sum.c.items} pz`)}${kpi("Efectivo esperado", $c(sum.c.expected), "money")}
-        ${kpi("Ganancia bruta", $c(sum.c.profit), "chart")}${kpi("Ganancia del turno", $c(sum.c.net), "flame", "Ventas − costo − gastos de caja")}</div>
+        ${SHOW_PROFIT ? kpi("Ganancia bruta", $c(sum.c.profit), "chart") + kpi("Ganancia del turno", $c(sum.c.net), "flame", "Ventas − costo − gastos de caja") : ""}</div>
       <div class="grid2 mt">
         <div class="card reveal"><div class="row between"><h3 class="h3">Caja abierta</h3><small class="muted">${fmtDateTime(sum.session.openedAt)}</small></div>${summaryRows(sum.c)}
           <div class="btn-row mt"><button class="btn btn-ghost" data-move>${icon("money")} Entrada / retiro</button><button class="btn btn-metal" data-close>${icon("check")} Hacer corte y cerrar caja</button></div></div>
@@ -767,16 +774,16 @@ const CASH_TABS = {
     const ok = sales.filter((x) => x.status === "completada");
     C.innerHTML = `<div class="row between wrap gap"><div class="row gap-s wrap"><input type="date" class="inp" data-from value="${S.vFrom}"><span>a</span><input type="date" class="inp" data-to value="${S.vTo}">
         <div class="pill-total">${ok.length} venta(s) · <b>${money(ok.reduce((a, x) => a + Number(x.total), 0))}</b></div></div>
-        <button class="btn btn-ghost" data-csv>${icon("download")} CSV</button></div>
-      <div class="card table-wrap mt reveal"><table class="table"><thead><tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th>Artículos</th><th>Pago</th><th class="r">Total</th><th class="r">Ganancia</th><th></th></tr></thead><tbody>
+        ${SHOW_PROFIT ? `<button class="btn btn-ghost" data-csv>${icon("download")} CSV</button>` : ""}</div>
+      <div class="card table-wrap mt reveal"><table class="table"><thead><tr><th>Folio</th><th>Fecha</th><th>Cliente</th><th>Artículos</th><th>Pago</th><th class="r">Total</th>${SHOW_PROFIT ? `<th class="r">Ganancia</th>` : ""}<th></th></tr></thead><tbody>
       ${sales.map((x) => `<tr class="${x.status === "cancelada" ? "row-cancel" : ""}"><td class="mono"><b>${esc(x.id)}</b></td><td>${fmtDateTime(x.createdAt)}</td><td>${esc(x.customer || "Público general")}</td>
         <td class="small">${x.items.map((i) => `${i.qty}× ${esc(i.name)}`).join(", ")}</td><td>${METHODS[x.method] || esc(x.method)}</td>
-        <td class="r"><b>${money(x.total)}</b>${x.status === "cancelada" ? `<small class="block neg">Cancelada</small>` : ""}</td><td class="r">${x.status === "cancelada" ? "—" : money(x.profit)}</td>
-        <td class="actions"><button class="icon-btn sm" data-tk="${esc(x.id)}" title="Ticket">${icon("receipt")}</button>${x.status === "completada" ? `<button class="icon-btn sm danger" data-cx="${esc(x.id)}" title="Cancelar venta">${icon("x")}</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="center muted pad">Sin ventas en el periodo</td></tr>`}
+        <td class="r"><b>${money(x.total)}</b>${x.status === "cancelada" ? `<small class="block neg">Cancelada</small>` : ""}</td>${SHOW_PROFIT ? `<td class="r">${x.status === "cancelada" ? "—" : money(x.profit)}</td>` : ""}
+        <td class="actions"><button class="icon-btn sm" data-tk="${esc(x.id)}" title="Ticket">${icon("receipt")}</button>${x.status === "completada" && canRole(S.role, "pos_cancelar") ? `<button class="icon-btn sm danger" data-cx="${esc(x.id)}" title="Cancelar venta">${icon("x")}</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="8" class="center muted pad">Sin ventas en el periodo</td></tr>`}
       </tbody></table></div>`;
     const set = () => { S.vFrom = $("[data-from]", C).value || today(); S.vTo = $("[data-to]", C).value || S.vFrom; if (S.vTo < S.vFrom) S.vTo = S.vFrom; again(); };
     $("[data-from]", C).onchange = set; $("[data-to]", C).onchange = set;
-    $("[data-csv]", C).onclick = () => csv(`ventas-${S.vFrom}_${S.vTo}`, ["Folio", "Fecha", "Estado", "Cliente", "Artículos", "Subtotal", "Descuento", "Total", "Costo", "Ganancia", "Método", "Efectivo", "Tarjeta", "Transferencia"],
+    if ($("[data-csv]", C)) $("[data-csv]", C).onclick = () => csv(`ventas-${S.vFrom}_${S.vTo}`, ["Folio", "Fecha", "Estado", "Cliente", "Artículos", "Subtotal", "Descuento", "Total", "Costo", "Ganancia", "Método", "Efectivo", "Tarjeta", "Transferencia"],
       sales.map((x) => [x.id, fmtDateTime(x.createdAt), x.status, x.customer, x.items.map((i) => `${i.qty}x ${i.name}`).join(" | "), x.subtotal, x.discount, x.total, x.cost, x.profit, x.method, x.pays?.efectivo, x.pays?.tarjeta, x.pays?.transferencia]));
     $$("[data-tk]", C).forEach((b) => (b.onclick = () => ticketDialog(sales.find((x) => x.id === b.dataset.tk), S.members)));
     $$("[data-cx]", C).forEach((b) => (b.onclick = async () => {
@@ -901,7 +908,7 @@ function printCut(x) {
     ${line("Fondo inicial", s.opening)}${line("Ventas efectivo", s.efectivo)}${line("Ventas tarjeta", s.tarjeta)}${line("Ventas transferencia", s.transferencia)}
     ${Number(s.refundCash) ? line("Devoluciones", -s.refundCash) : ""}${line("Entradas", s.cashIn)}${line("Retiros", -s.cashOut)}${line("Gastos de caja", -s.expCash)}
     <div class="t-hr"></div>${line("Esperado", x.expected)}${line("Contado", x.counted)}<div class="t-row b"><span>Diferencia</span><span>${money(x.diff)}</span></div>
-    <div class="t-hr"></div>${line("Total vendido", s.total)}${line("Costo", -s.cost)}${line("Ganancia bruta", s.profit)}${line("Gastos de caja", -s.expAll)}<div class="t-row b"><span>Ganancia del turno</span><span>${money(s.net)}</span></div>
+    <div class="t-hr"></div>${line("Total vendido", s.total)}${SHOW_PROFIT ? `${line("Costo", -s.cost)}${line("Ganancia bruta", s.profit)}${line("Gastos de caja", -s.expAll)}<div class="t-row b"><span>Ganancia del turno</span><span>${money(s.net)}</span></div>` : ""}
     <div class="t-sm">${x.salesCount || 0} venta(s) · ${x.cancelledCount || 0} cancelada(s)${x.closeNote ? `<br>Nota: ${esc(x.closeNote)}` : ""}</div></div>`;
   const fr = document.createElement("iframe");
   fr.style.cssText = "position:fixed;right:0;bottom:0;width:0;height:0;border:0";

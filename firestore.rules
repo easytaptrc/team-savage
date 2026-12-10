@@ -7,6 +7,14 @@ service cloud.firestore {
       return signedIn() && (request.auth.token.email == 'sebas@teamsavage.app'
         || exists(/databases/$(database)/documents/admins/$(request.auth.uid)));
     }
+    // Personal (recepción, etc.): cuenta activa en /staff/{uid} con sus permisos (ver js/permisos.js)
+    function staffDoc() { return get(/databases/$(database)/documents/staff/$(request.auth.uid)); }
+    function isStaff() {
+      return signedIn() && exists(/databases/$(database)/documents/staff/$(request.auth.uid)) && staffDoc().data.active == true;
+    }
+    function canAny(ps) { return isStaff() && staffDoc().data.perms.hasAny(ps); }
+    function can(p) { return canAny([p]); }
+
     function memberDoc(id) { return get(/databases/$(database)/documents/members/$(id)); }
     function isOwner(id) { return signedIn() && exists(/databases/$(database)/documents/members/$(id)) && memberDoc(id).data.uid == request.auth.uid; }
     // Correo interno del socio: <id>-<versión>@teamsavage.app
@@ -15,42 +23,120 @@ service cloud.firestore {
         id.lower() + '-' + string(get(/databases/$(database)/documents/logins/$(id)).data.v) + '@teamsavage.app';
     }
     function onlyKeys(keys) { return request.resource.data.diff(resource.data).affectedKeys().hasOnly(keys); }
+    // ID del socio a partir de su correo interno (ts1001-1@… → TS1001)
+    function emailId() { return request.auth.token.email.split('@')[0].split('-')[0].upper(); }
 
     match /admins/{uid} { allow read, write: if isAdmin(); }
+    match /staff/{uid} { allow read: if isAdmin() || (signedIn() && request.auth.uid == uid); allow write: if isAdmin(); }
 
     // Configuración visible para todos (logo, colores, redes, clases, horarios)
     match /config/{doc} { allow read: if true; allow write: if isAdmin(); }
-    match /counters/{doc} { allow read, write: if isAdmin(); }
-    match /templates/{doc} { allow read, write: if isAdmin(); }
-    match /announcements/{doc} { allow read, write: if isAdmin(); }
-    match /payments/{doc} { allow read, write: if isAdmin(); }
+    match /counters/{doc} {
+      allow read: if isAdmin() || (doc == 'members' && can('clientes_editar'))
+        || (doc == 'pos' && canAny(['pos', 'pos_cancelar', 'inventario_editar', 'gastos', 'ganancias']));
+      allow write: if isAdmin() || (doc == 'members' && can('clientes_editar')) || (doc == 'pos' && can('pos'));
+    }
+    match /templates/{doc} { allow read, write: if isAdmin() || can('planes'); }
+    match /announcements/{doc} { allow read, write: if isAdmin() || can('avisos'); }
+    match /payments/{doc} {
+      allow read: if isAdmin() || canAny(['pagos', 'reportes']);
+      allow create, update: if isAdmin() || can('pagos');
+      allow delete: if isAdmin();
+    }
+
+    // Punto de venta: inventario, ventas, kardex, cajas, movimientos de efectivo y gastos
+    match /products/{doc} {
+      allow read: if isAdmin() || canAny(['pos', 'pos_cancelar', 'inventario', 'inventario_editar']);
+      allow create, delete: if isAdmin() || can('inventario_editar');
+      // Vender / cancelar solo cambia la existencia
+      allow update: if isAdmin() || can('inventario_editar') || (canAny(['pos', 'pos_cancelar']) && onlyKeys(['stock', 'updatedAt']));
+    }
+    match /invMoves/{doc} {   // el kardex no se edita ni se borra
+      allow read: if isAdmin() || canAny(['inventario', 'inventario_editar', 'ganancias']);
+      allow create: if isAdmin() || canAny(['pos', 'pos_cancelar', 'inventario_editar']);
+    }
+    match /sales/{doc} {
+      allow read: if isAdmin() || canAny(['pos', 'pos_cancelar', 'ganancias']);
+      allow create: if isAdmin() || can('pos');
+      // Una venta solo cambia para cancelarse (o anotar la referencia de pago); nunca se borra ni cambia su contenido
+      allow update: if (isAdmin() || can('pos_cancelar') || (can('pos') && request.resource.data.status == 'completada'))
+        && resource.data.status == 'completada'
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['status', 'cancelReason', 'cancelledAt', 'cancelSessionId', 'payRef'])
+        && (request.resource.data.status == 'cancelada' || request.resource.data.status == 'completada');
+    }
+    match /cashSessions/{doc} {
+      allow read: if isAdmin() || canAny(['pos', 'pos_cancelar', 'gastos', 'ganancias', 'inventario_editar']);
+      allow create: if isAdmin() || can('pos');
+      // Abierta: se puede cerrar. Cerrada: solo se escribe UNA vez el resumen del corte; después ya no cambia.
+      allow update: if (isAdmin() || can('pos')) && (resource.data.status == 'abierta'
+        || (resource.data.status == 'cerrada' && !('expected' in resource.data) && request.resource.data.status == 'cerrada'
+            && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['expected', 'diff', 'summary', 'salesCount', 'cancelledCount', 'status'])));
+    }
+    function sessionOpen(id) {
+      return id is string && exists(/databases/$(database)/documents/cashSessions/$(id))
+        && get(/databases/$(database)/documents/cashSessions/$(id)).data.status == 'abierta';
+    }
+    // Movimientos de efectivo: solo a una caja ABIERTA; no se editan ni se borran
+    match /cashMoves/{doc} {
+      allow read: if isAdmin() || canAny(['pos', 'ganancias']);
+      allow create: if (isAdmin() && request.resource.data.restored == true)
+        || ((isAdmin() || canAny(['pos', 'inventario_editar'])) && sessionOpen(request.resource.data.sessionId));
+    }
+    // Gastos: los pagados de una caja ya cortada no se pueden cambiar ni borrar
+    match /expenses/{doc} {
+      allow read: if isAdmin() || canAny(['gastos', 'ganancias', 'pos']);
+      allow create: if (isAdmin() && request.resource.data.restored == true)
+        || ((isAdmin() || can('gastos')) && (request.resource.data.sessionId == null || sessionOpen(request.resource.data.sessionId)));
+      allow update, delete: if (isAdmin() || can('gastos')) && (resource.data.sessionId == null || sessionOpen(resource.data.sessionId));
+    }
+
+    // Datos privados del servidor (certificados de Wallet): solo el admin; nunca públicos
+    match /private/{doc} { allow read, write: if isAdmin(); }
+    // Código de activación de cada socio: solo el coach (o personal con permiso) lo lee; las reglas lo comparan al activar
+    match /activations/{id} { allow read, write: if isAdmin() || can('clientes_editar'); }
+    function actOk(id) {
+      return exists(/databases/$(database)/documents/activations/$(id))
+        && request.resource.data.act == get(/databases/$(database)/documents/activations/$(id)).data.code;
+    }
 
     // Datos públicos mínimos para el inicio de sesión por ID
     match /logins/{id} {
       allow read: if true;
-      allow write: if isAdmin();
-      allow update: if loginEmailOk(id) && resource.data.claimed == false && onlyKeys(['claimed']) && request.resource.data.claimed == true;
+      allow write: if isAdmin() || can('clientes_editar');
+      // Recepción reactiva a un socio al darle asistencia (solo el estado)
+      allow update: if can('reservar') && onlyKeys(['status']);
+      // Se marca "claimed" solo después de ligar la ficha (con el código de activación correcto)
+      allow update: if loginEmailOk(id) && resource.data.claimed == false && onlyKeys(['claimed']) && request.resource.data.claimed == true
+        && memberDoc(id).data.uid == request.auth.uid;
     }
 
     match /members/{id} {
-      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid);
-      allow create, delete: if isAdmin();
+      allow read: if isAdmin() || (signedIn() && resource.data.uid == request.auth.uid)
+        || canAny(['clientes_ver', 'clientes_editar', 'reservar', 'pagos', 'planes', 'chat', 'reportes', 'agenda']);
+      allow create: if isAdmin() || can('clientes_editar');
+      allow delete: if isAdmin();
       allow update: if isAdmin()
-        // El socio reclama su ID al crear su contraseña
-        || (loginEmailOk(id) && resource.data.uid == null && onlyKeys(['uid', 'activatedAt']) && request.resource.data.uid == request.auth.uid)
+        // Personal: editar ficha (nunca ligar la cuenta de otra persona), registrar asistencias, pagos
+        || (can('clientes_editar') && (!('uid' in request.resource.data.diff(resource.data).affectedKeys()) || request.resource.data.uid == null))
+        || (can('reservar') && onlyKeys(['lastVisit', 'visits', 'status', 'statusReason', 'statusAt']))
+        || (can('pagos') && onlyKeys(['paidUntil', 'plan']))
+        // El socio reclama su ID al crear su contraseña (requiere el código de activación que le envió el coach)
+        || (loginEmailOk(id) && resource.data.uid == null && onlyKeys(['uid', 'activatedAt', 'act'])
+            && request.resource.data.uid == request.auth.uid && actOk(id))
         // El socio SOLO puede cambiar su foto de perfil y sus datos de contacto (y su última conexión)
         || (signedIn() && resource.data.uid == request.auth.uid && memberProfileOk());
 
-      // Progreso, fotos, dieta, rutina y asistencias: el socio solo lee; únicamente el coach modifica
+      // Progreso, fotos, dieta, rutina y asistencias: el socio solo lee; el coach (o personal con permiso) modifica
       match /{sub}/{docId} {
-        allow read: if isAdmin() || isOwner(id);
-        allow write: if isAdmin();
+        allow read: if isAdmin() || isOwner(id) || canAny(['clientes_ver', 'clientes_editar', 'planes']);
+        allow write: if isAdmin() || canAny(['planes', 'clientes_editar']) || (sub == 'attendance' && can('reservar'));
       }
     }
     function memberProfileOk() {
       let d = request.resource.data;
       return onlyKeys(['avatar', 'email', 'phone', 'emergencyName', 'emergencyPhone', 'lastSeen', 'profileUpdatedAt'])
-        && (!('avatar' in d) || (d.avatar is string && d.avatar.size() < 400000))
+        && (!('avatar' in d) || (d.avatar is string && d.avatar.size() < 400000
+            && d.avatar.matches('data:image/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+')))
         && (!('email' in d) || (d.email is string && d.email.size() < 120))
         && (!('phone' in d) || (d.phone is string && d.phone.size() >= 10 && d.phone.size() <= 15))
         && (!('emergencyName' in d) || (d.emergencyName is string && d.emergencyName.size() < 80))
@@ -58,51 +144,110 @@ service cloud.firestore {
     }
 
     match /chats/{id} {
-      allow read: if isAdmin() || isOwner(id);
-      allow create, update: if isAdmin() || isOwner(id);
+      allow read: if isAdmin() || isOwner(id) || can('chat');
+      // El socio solo escribe los campos del resumen del chat, con sus tipos
+      allow create, update: if isAdmin() || can('chat') || (isOwner(id) && chatOk(request.resource.data));
       allow delete: if isAdmin();
       match /messages/{msg} {
-        allow read: if isAdmin() || isOwner(id);
-        allow create: if isAdmin() || (isOwner(id) && request.resource.data.from == 'member' && request.resource.data.text is string && request.resource.data.text.size() <= 1000);
+        allow read: if isAdmin() || isOwner(id) || can('chat');
+        allow create: if isAdmin() || can('chat') || (isOwner(id) && request.resource.data.from == 'member' && request.resource.data.text is string && request.resource.data.text.size() <= 1000);
         allow update, delete: if isAdmin();
       }
     }
+    function chatOk(d) {
+      return d.keys().hasOnly(['memberId', 'name', 'lastMsg', 'lastAt', 'unreadAdmin', 'unreadMember'])
+        && (!('unreadAdmin' in d) || d.unreadAdmin is int)
+        && (!('unreadMember' in d) || d.unreadMember is int)
+        && (!('lastMsg' in d) || (d.lastMsg is string && d.lastMsg.size() <= 1000))
+        && (!('name' in d) || (d.name is string && d.name.size() < 100));
+    }
 
-    // Reservas: cualquiera puede crear (formulario público); solo el admin y el dueño las leen
+    // Reservas: cualquiera puede crear (formulario público) con campos y formatos válidos;
+    // solo el admin, el personal con permiso y el dueño de la reserva las leen
+    function resOk(code, d) {
+      return code.matches('TS-[A-Z0-9]{6}') && d.code == code
+        && d.keys().hasOnly(['code', 'type', 'memberId', 'name', 'phone', 'referredBy', 'className', 'date', 'time', 'goal', 'status',
+                             'birth', 'age', 'email', 'emergencyPhone', 'skipConfirm', 'pushToken', 'createdAt'])
+        && d.name is string && d.name.size() > 2 && d.name.size() < 80
+        && d.phone is string && d.phone.matches('[0-9]{10,15}')
+        && d.date is string && d.date.matches('[0-9]{4}-[0-9]{2}-[0-9]{2}')
+        && d.time is string && d.time.matches('[0-9]{2}:[0-9]{2}')
+        && d.className is string && d.className.size() < 60
+        && (!('age' in d) || d.age == null || d.age is int)
+        && (!('referredBy' in d) || (d.referredBy is string && d.referredBy.size() < 80))
+        && (!('goal' in d) || (d.goal is string && d.goal.size() < 500))
+        && (!('email' in d) || (d.email is string && d.email.size() < 120))
+        && (!('birth' in d) || (d.birth is string && d.birth.size() <= 10))
+        && (!('emergencyPhone' in d) || (d.emergencyPhone is string && d.emergencyPhone.size() <= 15))
+        && (!('pushToken' in d) || (d.pushToken is string && d.pushToken.size() < 400))
+        && (!('skipConfirm' in d) || d.skipConfirm is bool);
+    }
     match /reservations/{code} {
-      allow read: if isAdmin() || (resource.data.memberId != null && isOwner(resource.data.memberId));
-      allow create: if request.resource.data.name is string && request.resource.data.name.size() > 2 && request.resource.data.name.size() < 80
-        && request.resource.data.phone is string && request.resource.data.phone.size() >= 10 && request.resource.data.phone.size() <= 15
-        && request.resource.data.date is string && request.resource.data.time is string
+      allow read: if isAdmin() || canAny(['agenda', 'reservar']) || (resource.data.memberId != null && isOwner(resource.data.memberId));
+      allow create: if isAdmin() || can('reservar') || (resOk(code, request.resource.data)
         && ((request.resource.data.type == 'nueva' && request.resource.data.memberId == null && request.resource.data.status == 'pendiente')
-            || (request.resource.data.type == 'team' && isOwner(request.resource.data.memberId)));
-      allow update: if isAdmin()
-        || (resource.data.memberId != null && isOwner(resource.data.memberId) && onlyKeys(['status', 'cancelledAt']) && request.resource.data.status == 'cancelada');
+            || (request.resource.data.type == 'team' && isOwner(request.resource.data.memberId)
+                && request.resource.data.status == 'confirmada' && memberDoc(request.resource.data.memberId).data.status == 'activo')));
+      allow update: if isAdmin() || can('reservar')
+        || (resource.data.memberId != null && isOwner(resource.data.memberId) && onlyKeys(['status', 'cancelledAt']) && request.resource.data.status == 'cancelada')
+        // Quien tenga el código (pase / notificación) puede CONFIRMAR su asistencia; nada más
+        || (resource.data.status in ['pendiente', 'confirmada'] && onlyKeys(['attendanceConfirmed', 'confirmedAt'])
+            && request.resource.data.attendanceConfirmed == true && request.resource.data.confirmedAt is timestamp)
+        // Ligar el dispositivo (token de notificaciones) a su reserva
+        || (resource.data.status in ['pendiente', 'confirmada'] && onlyKeys(['pushToken'])
+            && request.resource.data.pushToken is string && request.resource.data.pushToken.size() < 400);
       allow delete: if isAdmin();
     }
 
-    // Cupos: un documento por fecha + servicio + hora { date, key, n }.
-    // Cada escritura solo puede sumar o restar 1 lugar (reservar / cancelar).
+    // Cupos: un documento por fecha + servicio + hora { date, key, n, ref }.
+    // Solo se suma 1 lugar si en la MISMA transacción se crea la reserva "ref" de ese horario,
+    // y solo se resta 1 si en la misma transacción esa reserva pasa a "cancelada".
+    function resAfter(ref) { return getAfter(/databases/$(database)/documents/reservations/$(ref)); }
+    function resBefore(ref) { return get(/databases/$(database)/documents/reservations/$(ref)); }
+    function sameSlot(r, s) { return r.data.date == s.date && r.data.className + '__' + r.data.time == s.key; }
+    function bookedNow(s) {
+      return s.ref is string && s.ref.size() < 60
+        && !exists(/databases/$(database)/documents/reservations/$(s.ref))
+        && existsAfter(/databases/$(database)/documents/reservations/$(s.ref))
+        && sameSlot(resAfter(s.ref), s);
+    }
+    function cancelledNow(s) {
+      return s.ref is string && s.ref.size() < 60
+        && exists(/databases/$(database)/documents/reservations/$(s.ref))
+        && resBefore(s.ref).data.status in ['pendiente', 'confirmada']
+        && resAfter(s.ref).data.status == 'cancelada'
+        && sameSlot(resAfter(s.ref), s);
+    }
     match /slots/{id} {
       allow read: if true;
-      allow create: if request.resource.data.keys().hasOnly(['date', 'key', 'n'])
-        && request.resource.data.date is string && request.resource.data.key is string && request.resource.data.n == 1;
-      allow update: if isAdmin() || (onlyKeys(['n']) && request.resource.data.n is int && request.resource.data.n >= 0
-        && (request.resource.data.n == resource.data.n + 1 || request.resource.data.n == resource.data.n - 1));
+      allow create: if isAdmin() || can('reservar') || (request.resource.data.keys().hasOnly(['date', 'key', 'n', 'ref'])
+        && request.resource.data.date is string && request.resource.data.key is string && request.resource.data.n == 1
+        && bookedNow(request.resource.data));
+      allow update: if isAdmin() || can('reservar') || (onlyKeys(['n', 'ref']) && request.resource.data.n is int && request.resource.data.n >= 0
+        && ((request.resource.data.n == resource.data.n + 1 && bookedNow(request.resource.data))
+          || (request.resource.data.n == resource.data.n - 1 && cancelledNow(request.resource.data))));
       allow delete: if isAdmin();
     }
 
     match /notifications/{n} {
-      allow read: if isAdmin() || (signedIn() && resource.data.to != 'admin' && isOwner(resource.data.to));
-      allow create: if isAdmin()
-        || (request.resource.data.to == 'admin' && request.resource.data.title is string && request.resource.data.title.size() < 120 && request.resource.data.body.size() < 400);
-      allow update: if isAdmin() || (signedIn() && resource.data.to != 'admin' && isOwner(resource.data.to) && onlyKeys(['read']));
+      allow read: if isAdmin() || (resource.data.to == 'admin' && isStaff())
+        || (signedIn() && resource.data.to != 'admin' && isOwner(resource.data.to));
+      allow create: if isAdmin() || isStaff()
+        || (request.resource.data.to == 'admin' && request.resource.data.title is string && request.resource.data.title.size() < 120
+            && request.resource.data.body is string && request.resource.data.body.size() < 400
+            && request.resource.data.keys().hasOnly(['to', 'title', 'body', 'type', 'link', 'read', 'at']));
+      allow update: if isAdmin() || (resource.data.to == 'admin' && isStaff() && onlyKeys(['read']))
+        || (signedIn() && resource.data.to != 'admin' && isOwner(resource.data.to) && onlyKeys(['read']));
       allow delete: if isAdmin();
     }
 
     match /tokens/{t} {
-      allow create, update: if isAdmin() || (signedIn()
-        && request.resource.data.owner == 'member:' + request.auth.token.email.split('@')[0].split('-')[0].upper());
+      // El socio solo registra dispositivos para SU ficha (con su uid ligado), no para otro ID
+      allow create, update: if isAdmin()
+        || (signedIn() && request.resource.data.owner == 'member:' + emailId() && isOwner(emailId())
+            && request.resource.data.keys().hasOnly(['owner', 'at', 'platform']))
+        // Dispositivo sin cuenta (reservas públicas)
+        || (request.resource.data.owner == 'device' && request.resource.data.keys().hasOnly(['owner', 'at', 'platform']));
       allow read, delete: if isAdmin();
     }
   }

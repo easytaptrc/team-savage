@@ -2,8 +2,9 @@
 import {
   auth, db, doc, getDoc, getDocs, setDoc, updateDoc, addDoc, deleteDoc, collection, query, where, orderBy, limit,
   onSnapshot, serverTimestamp, Timestamp, runTransaction, writeBatch, increment, signInWithEmailAndPassword, signOut,
-  AUTH_DOMAIN, isAdminUser, registerPush,
+  AUTH_DOMAIN, isAdminUser, registerPush, staffEmail, panelRole, ADMIN_USER, fnUrl,
 } from "../firebase.js";
+import { PERMS, ALL_PERMS, PERM_LABEL, can as canRole, canAny as canAnyRole, canSection } from "../permisos.js";
 import {
   CONFIG, setConfig, $, $$, esc, icon, toast, modal, confirmDialog, setBusy, ymd, parseYmd, pad, fmtDate, fmtTime,
   fmtDateTime, timeAgo, toDate, money, daysSince, effectiveStatus, statusChip, waLink, cleanPhone, notify,
@@ -29,17 +30,27 @@ const NAV = [
 ];
 const appUrl = () => location.origin + location.pathname.replace(/index\.html$/, "");
 
-export async function render(root, r) {
-  if (r.section === "login" || !isAdminUser(auth.currentUser)) return renderLogin(root);
+// Rol de quien usa el panel (dueño o personal) — se consulta en las secciones para mostrar/ocultar acciones
+let ROLE = null;
+export const can = (p) => canRole(ROLE, p);
+export const canAny = (ps) => canAnyRole(ROLE, ps);
+export const isOwner = () => !!ROLE?.owner;
 
-  const S = { members: new Map(), reservations: [], chats: [], notifs: [], unsubs: [], section: r.section, arg: r.arg, swept: false, sub: null };
+export async function render(root, r) {
+  ROLE = r.section === "login" ? null : await panelRole(auth.currentUser);
+  if (!ROLE) return renderLogin(root);
+  const navItems = NAV.filter(([k]) => canSection(ROLE, k) || (k === "respaldos" || k === "config" ? ROLE.owner : false));
+  const firstAllowed = navItems[0]?.[0] || "inicio";
+  const allowed = (s) => canSection(ROLE, s) || ((s === "respaldos" || s === "config") && ROLE.owner);
+
+  const S = { members: new Map(), reservations: [], chats: [], notifs: [], unsubs: [], section: r.section, arg: r.arg, swept: false, sub: null, role: ROLE };
   window.__adm = S;
 
   root.innerHTML = `
   <div class="admin">
     <aside class="side">
       <div class="side-logo"><img data-logo src="${esc(CONFIG.logo)}" alt=""></div>
-      <nav>${NAV.map(([k, ic, l]) => `<a href="#/admin/${k}" data-nav="${k}">${icon(ic)}<span>${l}</span><i class="nav-badge" data-nb="${k}" hidden></i></a>`).join("")}</nav>
+      <nav>${navItems.map(([k, ic, l]) => `<a href="#/admin/${k}" data-nav="${k}">${icon(ic)}<span>${l}</span><i class="nav-badge" data-nb="${k}" hidden></i></a>`).join("")}</nav>
       <button class="side-out" data-out>${icon("logout")}<span>Cerrar sesión</span></button>
     </aside>
     <div class="side-scrim" data-scrim></div>
@@ -48,9 +59,9 @@ export async function render(root, r) {
         <button class="icon-btn only-m" data-menu aria-label="Menú">${icon("menu")}</button>
         <h1 data-title>Inicio</h1>
         <div class="row gap-s">
-          <button class="icon-btn" data-checkin title="Check-in con código">${icon("qr")}</button>
+          ${canAny(["reservar", "clientes_editar"]) ? `<button class="icon-btn" data-checkin title="Check-in con código">${icon("qr")}</button>` : ""}
           <button class="icon-btn" data-bell aria-label="Notificaciones">${icon("bell")}<i class="badge" hidden></i></button>
-          <div class="admin-user">${icon("user")}<span>Admin</span></div>
+          <div class="admin-user">${icon("user")}<span>${esc(ROLE.owner ? "Admin" : ROLE.name)}</span></div>
         </div>
       </header>
       <div class="admin-body" data-body><div class="center pad"><span class="spinner"></span></div></div>
@@ -63,36 +74,40 @@ export async function render(root, r) {
   $$("[data-nav]", root).forEach((a) => a.addEventListener("click", closeMenu));
   $("[data-out]", root).onclick = async () => { await signOut(auth); location.hash = "#/"; };
   $("[data-bell]", root).onclick = () => notifPanel(S.notifs);
-  $("[data-checkin]", root).onclick = () => checkInDialog(S);
+  $("[data-checkin]", root)?.addEventListener("click", () => checkInDialog(S));
 
-  let loaded = { m: false, r: false };
+  const seeMembers = ROLE.owner || canAny(["clientes_ver", "clientes_editar", "reservar", "pagos", "planes", "chat", "reportes", "agenda"]);
+  const seeRes = ROLE.owner || canAny(["agenda", "reservar"]);
+  let loaded = { m: !seeMembers, r: !seeRes };
+  if (!seeMembers) S.mFresh = true;
+  if (!seeRes) S.rFresh = true;
   const rerender = debounce(() => { if (loaded.m && loaded.r) show(S.section, S.arg, true); }, 250);
 
-  S.unsubs.push(onSnapshot(collection(db, "members"), { includeMetadataChanges: true }, (snap) => {
+  if (seeMembers) S.unsubs.push(onSnapshot(collection(db, "members"), { includeMetadataChanges: true }, (snap) => {
     S.members = new Map(snap.docs.map((d) => [d.id, { id: d.id, ...d.data() }]));
     loaded.m = true;
     // El barrido (bloqueos y avisos de pago) solo con datos del servidor, nunca con la caché local
-    if (!S.swept && !snap.metadata.fromCache) { S.swept = true; sweep(S); }
+    if (ROLE.owner && !S.swept && !snap.metadata.fromCache) { S.swept = true; sweep(S); }
     if (!snap.metadata.fromCache) S.mFresh = true;
-    if (!S.healed && S.mFresh && S.rFresh) { S.healed = true; healData(S); }
+    if (ROLE.owner && !S.healed && S.mFresh && S.rFresh) { S.healed = true; healData(S); }
     rerender();
   }, (e) => permError(e)));
-  S.unsubs.push(onSnapshot(query(collection(db, "reservations"), orderBy("createdAt", "desc"), limit(1500)), { includeMetadataChanges: true }, (snap) => {
+  if (seeRes) S.unsubs.push(onSnapshot(query(collection(db, "reservations"), orderBy("createdAt", "desc"), limit(1500)), { includeMetadataChanges: true }, (snap) => {
     S.reservations = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     loaded.r = true;
     if (!snap.metadata.fromCache) S.rFresh = true;
-    if (!S.healed && S.mFresh && S.rFresh) { S.healed = true; healData(S); }
-    if (!S.releaseTimer) { S.releaseTimer = setInterval(() => releaseSweep(S), 5 * 60 * 1000); releaseSweep(S); }
+    if (ROLE.owner && !S.healed && S.mFresh && S.rFresh) { S.healed = true; healData(S); }
+    if (ROLE.owner && !S.releaseTimer) { S.releaseTimer = setInterval(() => releaseSweep(S), 5 * 60 * 1000); releaseSweep(S); }
     const newCount = S.reservations.filter((x) => x.status === "pendiente").length;
     badge(root, "reservas", newCount);
     rerender();
   }, (e) => permError(e)));
-  S.unsubs.push(onSnapshot(query(collection(db, "chats"), orderBy("lastAt", "desc")), (snap) => {
+  if (ROLE.owner || can("chat")) S.unsubs.push(onSnapshot(query(collection(db, "chats"), orderBy("lastAt", "desc")), (snap) => {
     S.chats = snap.docs.map((d) => ({ id: d.id, ...d.data() }));
     badge(root, "chat", S.chats.reduce((a, c) => a + (Number(c.unreadAdmin) || 0), 0));
     if (S.section === "chat" && !S.sub) rerender();
   }));
-  S.unsubs.push(onSnapshot(collection(db, "products"), (snap) => {
+  if (ROLE.owner || canAny(["pos", "inventario", "inventario_editar"])) S.unsubs.push(onSnapshot(collection(db, "products"), (snap) => {
     badge(root, "inventario", snap.docs.filter((d) => { const p = d.data(); return p.active !== false && (p.stock || 0) <= (p.minStock || 0); }).length);
   }, () => {}));
   S.unsubs.push(listenNotifications("admin", (list) => {
@@ -100,12 +115,13 @@ export async function render(root, r) {
     const n = list.filter((x) => !x.read).length;
     const b = $(".badge", root); b.hidden = !n; b.textContent = n > 9 ? "9+" : n;
   }));
-  if ("Notification" in window) {
+  if (ROLE.owner && "Notification" in window) {
     if (Notification.permission === "default") Notification.requestPermission().then((p) => p === "granted" && registerPush("admin"));
     else if (Notification.permission === "granted") registerPush("admin");
   }
 
   async function show(section, arg, soft = false) {
+    if (!allowed(section)) { if (!soft) location.replace(`#/admin/${firstAllowed}`); return; }
     // Evita redibujar si el usuario está escribiendo en un formulario
     // Las secciones del POS ya escuchan sus propios datos: tras dibujarse una vez no se redibujan por cambios de socios/reservas
     if (soft && ["pos", "inventario", "caja", "respaldos"].includes(section) && S.drawn === section) return;
@@ -156,12 +172,14 @@ function renderLogin(root) {
     const btn = $("button", f); setBusy(btn, true, "Entrando…");
     const u = f.u.value.trim().toLowerCase();
     try {
-      await signInWithEmailAndPassword(auth, u.includes("@") ? u : `${u}@${AUTH_DOMAIN}`, f.p.value);
-      if (!isAdminUser(auth.currentUser)) { await signOut(auth); throw { code: "not-admin" }; }
-      location.hash = "#/admin/inicio";
+      // "sebas" es el dueño; cualquier otro usuario es del personal
+      await signInWithEmailAndPassword(auth, u.includes("@") ? u : u === ADMIN_USER ? `${u}@${AUTH_DOMAIN}` : staffEmail(u), f.p.value);
+      const role = await panelRole(auth.currentUser);
+      if (!role) { await signOut(auth); throw { code: "not-admin" }; }
+      location.hash = "#/admin";
     } catch (err) {
       setBusy(btn, false);
-      toast(err.code === "not-admin" ? "Esta cuenta no es de administrador" : err.code === "auth/operation-not-allowed" ? "Activa Email/Password en Firebase Authentication" : "Usuario o contraseña incorrectos", "err");
+      toast(err.code === "not-admin" ? "Esta cuenta no tiene acceso al panel (o está desactivada)" : err.code === "auth/operation-not-allowed" ? "Activa Email/Password en Firebase Authentication" : "Usuario o contraseña incorrectos", "err");
     }
   };
 }
@@ -507,10 +525,11 @@ const SECTIONS = {
         <div class="card reveal"><div class="row between"><h3 class="h3">Agenda de hoy</h3><a class="link small" href="#/admin/reservas">Ver todas</a></div>
           ${todays.length ? `<div class="list">${todays.map((r) => `<div class="li"><b class="mono">${fmtTime(r.time)}</b><div class="grow"><b>${esc(r.name)}</b><small>${esc(r.className)} · ${r.type === "team" ? "Team" : "Nuevo"}</small></div>${statusChip(r.status)}</div>`).join("")}</div>` : `<p class="muted">Sin reservas para hoy</p>`}</div>
         <div class="card reveal"><h3 class="h3">Acciones rápidas</h3>
-          <div class="quick"><button class="btn btn-metal" data-new>${icon("plus")} Nuevo cliente</button>
-          <button class="btn btn-ghost" data-ci>${icon("qr")} Check-in</button>
-          <a class="btn btn-ghost" href="#/admin/ingresos">${icon("money")} Registrar pago</a>
-          <a class="btn btn-ghost" href="#/admin/avisos">${icon("megaphone")} Enviar aviso</a></div>
+          <div class="quick">${can("clientes_editar") ? `<button class="btn btn-metal" data-new>${icon("plus")} Nuevo cliente</button>` : ""}
+          ${canAny(["reservar", "clientes_editar"]) ? `<button class="btn btn-ghost" data-ci>${icon("qr")} Check-in</button>` : ""}
+          ${can("pagos") ? `<a class="btn btn-ghost" href="#/admin/ingresos">${icon("money")} Registrar pago</a>` : ""}
+          ${can("pos") ? `<a class="btn btn-ghost" href="#/admin/pos">${icon("cart")} Punto de venta</a>` : ""}
+          ${can("avisos") ? `<a class="btn btn-ghost" href="#/admin/avisos">${icon("megaphone")} Enviar aviso</a>` : ""}</div>
           ${bdays.length ? `<div class="alert alert-ok mt">🎂 Cumpleaños hoy: ${bdays.map((m) => `<a target="_blank" rel="noopener" href="${waLink(m.phone, `¡Feliz cumpleaños ${m.name.split(" ")[0]}! 🎉 De parte de todo ${CONFIG.gymName}.`)}">${esc(m.name)}</a>`).join(", ")}</div>` : ""}
         </div>
       </div>
@@ -522,8 +541,8 @@ const SECTIONS = {
           ${overdue.length ? `<div class="list">${overdue.slice(0, 8).map((m) => `<div class="li"><div class="grow"><a href="#/admin/cliente/${m.id}"><b>${esc(m.name)}</b></a><small>${esc(m.plan || "Plan")} · venció ${fmtDate(m.paidUntil)}</small></div>
             <a class="icon-btn sm" target="_blank" rel="noopener" href="${waLink(m.phone, `Hola ${m.name.split(" ")[0]}, tu ${m.plan || "membresía"} en ${CONFIG.gymName} venció el ${fmtDate(m.paidUntil)}. ¿Te ayudo a renovarla?`)}">${icon("whatsapp")}</a></div>`).join("")}</div>` : `<p class="muted">Sin adeudos</p>`}</div>
       </div>`;
-    $("[data-new]", el).onclick = () => newMemberDialog(S);
-    $("[data-ci]", el).onclick = () => checkInDialog(S);
+    $("[data-new]", el)?.addEventListener("click", () => newMemberDialog(S));
+    $("[data-ci]", el)?.addEventListener("click", () => checkInDialog(S));
   },
 
   async reservas(el, S) {
@@ -551,11 +570,11 @@ const SECTIONS = {
           <td><b>${r.memberId ? `<a href="#/admin/cliente/${esc(r.memberId)}">${esc(r.name)}</a>` : esc(r.name)}</b><small class="block muted">${esc(r.phone)}${r.age != null ? ` · ${esc(r.age)} años` : ""}${r.referredBy ? ` · Ref: ${esc(r.referredBy)}` : ""}</small>${r.email || r.emergencyPhone ? `<small class="block muted">${esc(r.email || "")}${r.emergencyPhone ? ` · Emerg. ${esc(r.emergencyPhone)}` : ""}</small>` : ""}</td>
           <td>${esc(r.className)}</td><td class="muted small">${esc(r.goal || "—")}</td><td>${statusChip(r.status)}${attChip(r)}</td>
           <td class="actions">
-            ${r.status === "pendiente" ? `<button class="icon-btn sm" data-a="ok" data-id="${esc(r.id)}" title="Confirmar">${icon("check")}</button>` : ""}
-            ${["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm" data-a="done" data-id="${esc(r.id)}" title="Asistió">${icon("flame")}</button>` : ""}
+            ${!can("reservar") ? "" : r.status === "pendiente" ? `<button class="icon-btn sm" data-a="ok" data-id="${esc(r.id)}" title="Confirmar">${icon("check")}</button>` : ""}
+            ${can("reservar") && ["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm" data-a="done" data-id="${esc(r.id)}" title="Asistió">${icon("flame")}</button>` : ""}
             <a class="icon-btn sm" target="_blank" rel="noopener" href="${waLink(r.phone, `Hola ${r.name.split(" ")[0]}, tu reserva de ${r.className} el ${fmtDate(r.date)} a las ${fmtTime(r.time)} en ${CONFIG.gymName} está confirmada ✅ Código: ${r.code}`)}" title="WhatsApp">${icon("whatsapp")}</a>
-            ${!r.memberId ? `<button class="icon-btn sm" data-a="member" data-id="${esc(r.id)}" title="Crear socio">${icon("plus")}</button>` : ""}
-            ${["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm danger" data-a="cancel" data-id="${esc(r.id)}" title="Cancelar">${icon("x")}</button>` : ""}
+            ${!r.memberId && can("clientes_editar") ? `<button class="icon-btn sm" data-a="member" data-id="${esc(r.id)}" title="Crear socio">${icon("plus")}</button>` : ""}
+            ${can("reservar") && ["pendiente", "confirmada"].includes(r.status) ? `<button class="icon-btn sm danger" data-a="cancel" data-id="${esc(r.id)}" title="Cancelar">${icon("x")}</button>` : ""}
           </td></tr>`).join("") || `<tr><td colspan="7" class="center muted pad">Sin reservas</td></tr>`}</tbody></table></div>`;
     $$("[data-t]", el).forEach((b) => (b.onclick = () => { S.resTab = b.dataset.t; SECTIONS.reservas(el, S); enhance(el); }));
     $("[data-date]", el).onchange = (e) => { S.resDate = e.target.value; SECTIONS.reservas(el, S); enhance(el); };
@@ -595,8 +614,8 @@ const SECTIONS = {
           <td class="small">${esc(m.plan || "—")}${paid ? `<small class="block ${paid < new Date() ? "txt-err" : "muted"}">hasta ${fmtDate(paid)}</small>` : ""}</td>
           <td class="small">${m.lastVisit ? timeAgo(m.lastVisit) : "—"}<small class="block muted">${m.visits || 0} visitas</small></td>
           <td class="actions">
-            <button class="icon-btn sm" data-att="${m.id}" title="Dar asistencia">${icon("check")}</button>
-            <a class="icon-btn sm" href="#/admin/cliente/${m.id}/progreso" title="Progreso">${icon("chart")}</a>
+            ${can("reservar") ? `<button class="icon-btn sm" data-att="${m.id}" title="Dar asistencia">${icon("check")}</button>` : ""}
+            ${can("planes") ? `<a class="icon-btn sm" href="#/admin/cliente/${m.id}/progreso" title="Progreso">${icon("chart")}</a>` : ""}
             <a class="icon-btn sm" href="#/admin/cliente/${m.id}" title="Editar">${icon("edit")}</a>
             <a class="icon-btn sm" target="_blank" rel="noopener" href="${waLink(m.phone, `Hola ${m.name.split(" ")[0]} 👋`)}" title="WhatsApp">${icon("whatsapp")}</a>
           </td></tr>`;
@@ -614,15 +633,15 @@ const SECTIONS = {
       <div class="row between wrap gap">
         <div class="input grow" style="max-width:380px">${icon("search")}<input data-q placeholder="Buscar por nombre, ID o teléfono…" value="${esc(S.cq)}"></div>
         <div class="row gap-s wrap"><div class="seg">${["todos", "activo", "inactivo", "bloqueado"].map((k) => `<button data-f="${k}" class="${S.cf === k ? "on" : ""}">${k[0].toUpperCase() + k.slice(1)}</button>`).join("")}</div>
-        <button class="btn btn-ghost" data-csv>${icon("download")} CSV</button>
-        <button class="btn btn-metal" data-new>${icon("plus")} Nuevo cliente</button></div>
+        ${isOwner() ? `<button class="btn btn-ghost" data-csv>${icon("download")} CSV</button>` : ""}
+        ${can("clientes_editar") ? `<button class="btn btn-metal" data-new>${icon("plus")} Nuevo cliente</button>` : ""}</div>
       </div>
       <div class="card table-wrap mt reveal"><table class="table"><thead><tr><th>ID</th><th>Nombre</th><th>Estado</th><th>Plan</th><th>Última visita</th><th>Acciones</th></tr></thead><tbody data-rows></tbody></table></div>`;
     $("[data-q]", el).oninput = (e) => { S.cq = e.target.value; draw(); };
     $$("[data-f]", el).forEach((b) => (b.onclick = () => { S.cf = b.dataset.f; $$("[data-f]", el).forEach((x) => x.classList.toggle("on", x === b)); draw(); }));
-    $("[data-new]", el).onclick = () => newMemberDialog(S);
-    $("[data-csv]", el).onclick = () => csv("clientes", ["ID", "Nombre", "Celular", "Estado", "Plan", "Vigencia", "Visitas", "Ultima visita", "Alta"],
-      all.map((m) => [m.id, m.name, m.phone, effectiveStatus(m), m.plan, m.paidUntil ? fmtDate(m.paidUntil) : "", m.visits || 0, m.lastVisit ? fmtDate(m.lastVisit) : "", fmtDate(m.createdAt)]));
+    $("[data-new]", el)?.addEventListener("click", () => newMemberDialog(S));
+    $("[data-csv]", el)?.addEventListener("click", () => csv("clientes", ["ID", "Nombre", "Celular", "Estado", "Plan", "Vigencia", "Visitas", "Ultima visita", "Alta"],
+      all.map((m) => [m.id, m.name, m.phone, effectiveStatus(m), m.plan, m.paidUntil ? fmtDate(m.paidUntil) : "", m.visits || 0, m.lastVisit ? fmtDate(m.lastVisit) : "", fmtDate(m.createdAt)])));
     draw();
   },
 
@@ -641,11 +660,15 @@ const SECTIONS = {
         ${statusChip(st)}`;
     // En actualizaciones automáticas solo se refresca el encabezado para no borrar lo que el coach está capturando
     if (soft && S.ctabFor === id && $("[data-ctab]", el)) { $(".client-hero", el).innerHTML = hero; return; }
-    S.ctab = tabFromHash || S.ctab || "datos";
-    if (S.ctabFor !== id) { S.ctab = tabFromHash || "datos"; S.ctabFor = id; }
+    const TABS = [["datos", "Ficha", ["clientes_ver", "clientes_editar"]], ["progreso", "Progreso", ["planes"]], ["rutina", "Rutina", ["planes"]], ["dieta", "Dieta", ["planes"]],
+      ["pagos", "Pagos", ["pagos"]], ["asistencias", "Asistencias", ["clientes_ver", "clientes_editar", "reservar"]]].filter(([, , ps]) => canAny(ps));
+    if (!TABS.length) { el.innerHTML = `<div class="card center muted">Sin permiso para ver clientes.</div>`; return; }
+    S.ctab = tabFromHash || S.ctab || TABS[0][0];
+    if (S.ctabFor !== id) { S.ctab = tabFromHash || TABS[0][0]; S.ctabFor = id; }
+    if (!TABS.some(([k]) => k === S.ctab)) S.ctab = TABS[0][0];
     el.innerHTML = `
       <div class="client-hero card reveal">${hero}</div>
-      <div class="seg scroll mt">${[["datos", "Ficha"], ["progreso", "Progreso"], ["rutina", "Rutina"], ["dieta", "Dieta"], ["pagos", "Pagos"], ["asistencias", "Asistencias"]].map(([k, l]) => `<button data-ct="${k}" class="${S.ctab === k ? "on" : ""}">${l}</button>`).join("")}</div>
+      <div class="seg scroll mt">${TABS.map(([k, l]) => `<button data-ct="${k}" class="${S.ctab === k ? "on" : ""}">${l}</button>`).join("")}</div>
       <div data-ctab class="mt"></div>`;
     $$("[data-ct]", el).forEach((b) => (b.onclick = () => { S.ctab = b.dataset.ct; history.replaceState(null, "", `#/admin/cliente/${id}/${S.ctab}`); $$("[data-ct]", el).forEach((x) => x.classList.toggle("on", x === b)); drawTab(); }));
     const drawTab = async () => { const c = $("[data-ctab]", el); c.innerHTML = `<div class="center pad"><span class="spinner"></span></div>`; await CTABS[S.ctab](c, S, S.members.get(id) || m); enhance(c); };
@@ -759,7 +782,7 @@ const SECTIONS = {
       ${overdue.length ? `<div class="alert alert-warn mt">${icon("money")} ${overdue.length} cliente(s) con pago vencido: ${overdue.slice(0, 6).map((m) => `<a href="#/admin/cliente/${m.id}/pagos">${esc(m.name)}</a>`).join(", ")}${overdue.length > 6 ? "…" : ""}</div>` : ""}
       <div class="card table-wrap mt reveal"><table class="table"><thead><tr><th>Fecha</th><th>Cliente</th><th>Concepto</th><th>Método</th><th class="r">Monto</th><th></th></tr></thead>
       <tbody>${pays.map((p) => `<tr><td>${fmtDate(p.date)}</td><td>${p.memberId ? `<a href="#/admin/cliente/${p.memberId}">${esc(p.name)}</a>` : esc(p.name)}</td><td>${esc(p.concept)}</td><td>${esc(p.method)}</td><td class="r"><b>${money(p.amount)}</b></td>
-        <td class="actions"><button class="icon-btn sm danger" data-del="${p.id}">${icon("trash")}</button></td></tr>`).join("") || `<tr><td colspan="6" class="center muted pad">Sin pagos este mes</td></tr>`}</tbody></table></div>`;
+        <td class="actions">${isOwner() ? `<button class="icon-btn sm danger" data-del="${p.id}">${icon("trash")}</button>` : ""}</td></tr>`).join("") || `<tr><td colspan="6" class="center muted pad">Sin pagos este mes</td></tr>`}</tbody></table></div>`;
     $("[data-m]", el).onchange = (e) => { S.iMonth = e.target.value || ymd().slice(0, 7); SECTIONS.ingresos(el, S).then(() => enhance(el)); };
     $("[data-add]", el).onclick = () => paymentDialog(S, null, () => SECTIONS.ingresos(el, S).then(() => enhance(el)));
     $$("[data-del]", el).forEach((b) => (b.onclick = async () => {
@@ -804,7 +827,7 @@ const SECTIONS = {
   async config(el, S) {
     S.editing = true;
     const C = structuredClone(CONFIG);
-    const PRESETS = [["Plata", "#050505", "#121212", "#e9e9e9", "#f2f2f2"], ["Oro", "#070605", "#15120d", "#d9b56a", "#f5efe3"], ["Rojo", "#060505", "#141010", "#e04646", "#f4eeee"], ["Azul", "#04060a", "#0e131b", "#5aa2ff", "#eef3fb"], ["Verde", "#040705", "#0e1510", "#46d17d", "#eef7f1"]];
+    const PRESETS = [["GNX", "#080808", "#0f0f11", "#f7f7f5", "#f7f7f5"], ["Oro", "#070605", "#15120d", "#d9b56a", "#f5efe3"], ["Rojo", "#060505", "#141010", "#e04646", "#f4eeee"], ["Azul", "#04060a", "#0e131b", "#5aa2ff", "#eef3fb"], ["Verde", "#040705", "#0e1510", "#46d17d", "#eef7f1"]];
     el.innerHTML = `
     <form class="config" data-f>
       <div class="grid2">
@@ -848,7 +871,9 @@ const SECTIONS = {
         <div class="card reveal wallet-cfg" data-wallet-cfg><h3 class="h3">Wallet (pases de reserva)</h3><div class="center pad"><span class="spinner"></span></div></div>
       </div>
       <div class="save-bar"><button type="button" class="btn btn-ghost" data-pw>${icon("lock")} Cambiar contraseña admin</button><button class="btn btn-metal lg">${icon("check")} Guardar cambios</button></div>
-    </form>`;
+    </form>
+    <div class="card reveal mt" data-staff></div>`;
+    mountStaff($("[data-staff]", el));
     const f = $("[data-f]", el);
     const rowsCls = () => { $("[data-classes]", el).innerHTML = C.classes.map((c, i) => `<div class="row gap-s mb-s"><input class="inp grow" data-cn="${i}" value="${esc(c.name)}" placeholder="Servicio"><input class="inp" style="width:90px" type="number" min="1" data-cc="${i}" value="${c.capacity}" title="Cupo"><button type="button" class="icon-btn sm danger" data-cd="${i}">${icon("trash")}</button></div>`).join("");
       $$("[data-cd]", el).forEach((b) => (b.onclick = () => { sync(); C.classes.splice(+b.dataset.cd, 1); rowsCls(); })); };
@@ -897,20 +922,20 @@ const CTABS = {
   async datos(c, S, m) {
     const st = effectiveStatus(m);
     c.innerHTML = `<div class="grid-side">
-      <form class="card form reveal" data-f><h3 class="h3">Ficha del cliente</h3>${memberForm(m)}
-        <button type="submit" class="btn btn-metal w100 lg" data-submit>${icon("check")} Guardar ficha</button></form>
+      <form class="card form reveal" data-f><h3 class="h3">Ficha del cliente</h3><fieldset class="plain" ${can("clientes_editar") ? "" : "disabled"}>${memberForm(m)}</fieldset>
+        ${can("clientes_editar") ? `<button type="submit" class="btn btn-metal w100 lg" data-submit>${icon("check")} Guardar ficha</button>` : `<p class="muted small center">Solo lectura</p>`}</form>
       <div class="stack">
         <div class="card reveal"><h3 class="h3">Estado de la cuenta</h3>
           <p class="muted small">${m.statusReason ? esc(m.statusReason) + " · " : ""}${m.lastVisit ? `Última visita ${timeAgo(m.lastVisit)}` : ""}</p>
-          <div class="seg mt-s">${["activo", "inactivo", "bloqueado"].map((s) => `<button type="button" data-st="${s}" class="${st === s ? "on" : ""}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}</div>
-          <button class="btn btn-ghost w100 mt" data-att>${icon("check")} Dar asistencia ahora</button></div>
+          ${can("clientes_editar") ? `<div class="seg mt-s">${["activo", "inactivo", "bloqueado"].map((s) => `<button type="button" data-st="${s}" class="${st === s ? "on" : ""}">${s[0].toUpperCase() + s.slice(1)}</button>`).join("")}</div>` : statusChip(st)}
+          ${can("reservar") ? `<button class="btn btn-ghost w100 mt" data-att>${icon("check")} Dar asistencia ahora</button>` : ""}</div>
         <div class="card reveal"><h3 class="h3">Acceso a la app</h3>
           <p class="muted small">${m.uid ? "El cliente ya creó su contraseña." : "Aún no crea su contraseña."}</p>
-          ${m.uid ? "" : `<button type="button" class="btn btn-ghost w100" data-resend>${icon("whatsapp")} Reenviar ID y código por WhatsApp</button>`}
-          <button class="btn btn-ghost w100 mt-s" data-reset>${icon("refresh")} Restablecer contraseña</button></div>
+          ${m.uid || !can("clientes_editar") ? "" : `<button type="button" class="btn btn-ghost w100" data-resend>${icon("whatsapp")} Reenviar ID y código por WhatsApp</button>`}
+          ${can("clientes_editar") ? `<button class="btn btn-ghost w100 mt-s" data-reset>${icon("refresh")} Restablecer contraseña</button>` : ""}</div>
         <div class="card reveal"><h3 class="h3">Foto de perfil</h3><div class="row gap"><div class="avatar lg">${m.avatar ? `<img src="${esc(m.avatar)}" alt="">` : esc(m.name[0])}</div>
-          <label class="btn btn-ghost">${icon("camera")} Subir<input type="file" accept="image/*" data-av hidden></label></div></div>
-        <div class="card danger-zone reveal"><h3 class="h3">Zona de riesgo</h3><button class="btn btn-ghost danger w100" data-del>${icon("trash")} Eliminar cliente definitivamente</button></div>
+          ${can("clientes_editar") ? `<label class="btn btn-ghost">${icon("camera")} Subir<input type="file" accept="image/*" data-av hidden></label>` : ""}</div></div>
+        ${isOwner() ? `<div class="card danger-zone reveal"><h3 class="h3">Zona de riesgo</h3><button class="btn btn-ghost danger w100" data-del>${icon("trash")} Eliminar cliente definitivamente</button></div>` : ""}
       </div></div>`;
     const f = $("[data-f]", c); bindMemberForm(f);
     f.onsubmit = async (e) => {
@@ -931,11 +956,11 @@ const CTABS = {
       if (!(await confirmDialog(s === "activo" ? `¿Reactivar a ${m.name}?` : `¿Marcar a ${m.name} como ${s}? No podrá entrar a la app.`, "Confirmar"))) return;
       await setStatus(m, s, s === "activo" ? "" : "Manual por el coach"); markSeg(s); toast("Estado actualizado");
     }));
-    $("[data-att]", c).onclick = async () => {
+    if ($("[data-att]", c)) $("[data-att]", c).onclick = async () => {
       if (liveStatus() !== "activo") { await setStatus(m, "activo"); markSeg("activo"); }
       await registerAttendance(m); toast("Asistencia registrada");
     };
-    $("[data-reset]", c).onclick = async () => {
+    if ($("[data-reset]", c)) $("[data-reset]", c).onclick = async () => {
       if (!(await confirmDialog(`¿Restablecer el acceso de ${m.name}? Deberá crear una nueva contraseña con su mismo ID.`, "Restablecer"))) return;
       const w = window.open("", "_blank");
       try {
@@ -947,8 +972,8 @@ const CTABS = {
       } catch (err) { w?.close(); console.error(err); toast("No se pudo restablecer", "err"); }
     };
     $("[data-resend]", c)?.addEventListener("click", () => sendWelcome(m));
-    $("[data-av]", c).onchange = async (e) => { const file = e.target.files[0]; if (!file) return; await updateDoc(doc(db, "members", m.id), { avatar: await compressImage(file, 240, 0.8) }); toast("Foto actualizada"); };
-    $("[data-del]", c).onclick = async () => {
+    if ($("[data-av]", c)) $("[data-av]", c).onchange = async (e) => { const file = e.target.files[0]; if (!file) return; await updateDoc(doc(db, "members", m.id), { avatar: await compressImage(file, 240, 0.8) }); toast("Foto actualizada"); };
+    if ($("[data-del]", c)) $("[data-del]", c).onclick = async () => {
       if (!(await confirmDialog(`¿Eliminar a ${m.name} (${m.id}) y todo su historial? Esta acción no se puede deshacer.`, "Eliminar"))) return;
       try { await deleteMember(m); toast("Cliente eliminado"); location.hash = "#/admin/clientes"; } catch (err) { console.error(err); toast("No se pudo eliminar", "err"); }
     };
@@ -1485,5 +1510,102 @@ async function mountWalletConfig(box) {
       console.error(err); setBusy(btn, false);
       toast(/password|MAC|Invalid/i.test(err.message || "") ? "Contraseña del .p12 incorrecta" : err.message || "No se pudo guardar", "err");
     }
+  };
+}
+
+/* ---------- Usuarios del personal (solo el dueño) ---------- */
+async function staffApi(body) {
+  const token = await auth.currentUser.getIdToken();
+  const r = await fetch(fnUrl("staffAdmin"), { method: "POST", headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` }, body: JSON.stringify(body) });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.error || "No se pudo completar");
+  return j;
+}
+
+function permsPicker(sel = []) {
+  return `<div class="perms">${PERMS.map((g) => `<fieldset class="perm-group"><legend>${esc(g.group)}</legend>
+    ${g.items.map(([k, l]) => `<label class="check"><input type="checkbox" name="perm" value="${k}" ${sel.includes(k) ? "checked" : ""}><span></span>${esc(l)}</label>`).join("")}</fieldset>`).join("")}
+    <div class="row gap-s mt-s"><button type="button" class="btn btn-text sm" data-all>Marcar todo</button><button type="button" class="btn btn-text sm" data-none>Quitar todo</button></div>
+    <p class="muted small">Solo tú (administrador) puedes ver Configuración y Respaldos, eliminar clientes y eliminar pagos.</p></div>`;
+}
+function bindPicker(root) {
+  $("[data-all]", root).onclick = () => $$("input[name=perm]", root).forEach((i) => (i.checked = true));
+  $("[data-none]", root).onclick = () => $$("input[name=perm]", root).forEach((i) => (i.checked = false));
+  // Editar / cancelar implica poder ver
+  const dep = { clientes_editar: "clientes_ver", inventario_editar: "inventario", pos_cancelar: "pos", reservar: "agenda" };
+  $$("input[name=perm]", root).forEach((i) => i.addEventListener("change", () => {
+    if (i.checked && dep[i.value]) { const b = $(`input[name=perm][value="${dep[i.value]}"]`, root); if (b) b.checked = true; }
+  }));
+}
+const pickedPerms = (root) => $$("input[name=perm]:checked", root).map((i) => i.value);
+
+function mountStaff(box) {
+  box.innerHTML = `<div class="row between wrap gap"><div><h3 class="h3">Usuarios del personal</h3>
+    <p class="muted small">Cuentas para recepción u otro personal. Entran por el acceso del coach con su usuario y contraseña, y solo ven lo que les permitas.</p></div>
+    <button type="button" class="btn btn-metal" data-new-staff>${icon("plus")} Nuevo usuario</button></div>
+    <div class="table-wrap mt-s"><table class="table"><thead><tr><th>Nombre</th><th>Usuario</th><th>Permisos</th><th>Estado</th><th></th></tr></thead><tbody data-rows><tr><td colspan="5" class="center pad"><span class="spinner"></span></td></tr></tbody></table></div>`;
+  let list = [];
+  const unsub = onSnapshot(collection(db, "staff"), (snap) => {
+    list = snap.docs.map((d) => ({ uid: d.id, ...d.data() })).sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    $("[data-rows]", box).innerHTML = list.map((u) => `<tr>
+      <td><b>${esc(u.name || "")}</b></td><td class="mono">${esc(u.username)}</td>
+      <td class="small">${u.perms?.length ? `${u.perms.length} de ${ALL_PERMS.length}` : "Ninguno"}<small class="block muted">${esc((u.perms || []).map((p) => PERM_LABEL[p]).slice(0, 3).join(" · "))}${(u.perms || []).length > 3 ? "…" : ""}</small></td>
+      <td>${u.active === false ? `<span class="chip chip-bloqueado">Desactivado</span>` : `<span class="chip chip-activo">Activo</span>`}</td>
+      <td class="actions"><button type="button" class="icon-btn sm" data-ed="${esc(u.uid)}" title="Editar permisos">${icon("edit")}</button>
+        <button type="button" class="icon-btn sm" data-spw="${esc(u.uid)}" title="Cambiar contraseña">${icon("lock")}</button>
+        <button type="button" class="icon-btn sm danger" data-rm="${esc(u.uid)}" title="Eliminar">${icon("trash")}</button></td></tr>`).join("")
+      || `<tr><td colspan="5" class="center muted pad">Aún no hay usuarios del personal</td></tr>`;
+    $$("[data-ed]", box).forEach((b) => (b.onclick = () => staffDialog(list.find((x) => x.uid === b.dataset.ed))));
+    $$("[data-spw]", box).forEach((b) => (b.onclick = () => staffPassword(list.find((x) => x.uid === b.dataset.spw))));
+    $$("[data-rm]", box).forEach((b) => (b.onclick = async () => {
+      const u = list.find((x) => x.uid === b.dataset.rm);
+      if (!(await confirmDialog(`¿Eliminar el usuario «${u.username}» (${u.name})? Ya no podrá entrar. Sus ventas y movimientos quedan registrados.`, "Eliminar"))) return;
+      try { await staffApi({ action: "delete", uid: u.uid }); toast("Usuario eliminado"); } catch (e) { toast(e.message, "err"); }
+    }));
+  }, (e) => { console.error(e); $("[data-rows]", box).innerHTML = `<tr><td colspan="5" class="center muted pad">No se pudo cargar</td></tr>`; });
+  // Se detiene al salir de Configuración
+  const obs = new MutationObserver(() => { if (!box.isConnected) { unsub(); obs.disconnect(); } });
+  obs.observe(document.body, { childList: true, subtree: true });
+  $("[data-new-staff]", box).onclick = () => staffDialog(null);
+}
+
+function staffDialog(u) {
+  const d = modal(`<h3 class="h3">${u ? `Editar · ${esc(u.username)}` : "Nuevo usuario del personal"}</h3>
+    <form class="form" novalidate>
+      <label class="field"><span>Nombre</span><input class="inp" name="name" maxlength="60" value="${esc(u?.name || "")}" placeholder="Ej. Ana (recepción)" required></label>
+      ${u ? "" : `<div class="grid2"><label class="field"><span>Usuario para entrar</span><input class="inp mono" name="username" maxlength="24" autocapitalize="none" autocomplete="off" placeholder="ana.recepcion" required></label>
+        <label class="field"><span>Contraseña (mín. 6)</span><input class="inp" name="password" type="text" minlength="6" autocomplete="new-password" required></label></div>
+        <p class="muted small">Sin espacios: letras, números, punto o guion. Entrará en <b>${esc(appUrl())}#/admin</b>.</p>`}
+      ${u ? `<label class="check"><input type="checkbox" name="active" ${u.active !== false ? "checked" : ""}><span></span>Cuenta activa (desmarca para bloquear su acceso de inmediato)</label>` : ""}
+      <h4 class="h3 mt">¿Qué puede ver y hacer?</h4>
+      ${permsPicker(u?.perms || ["agenda", "reservar", "clientes_ver", "pos"])}
+      <button class="btn btn-metal w100 lg mt">${icon("check")} ${u ? "Guardar" : "Crear usuario"}</button></form>`, { wide: true });
+  const f = $("form", d.el); bindPicker(f);
+  f.onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = $("button.btn-metal", f); setBusy(btn, true, "Guardando…");
+    try {
+      if (u) { await staffApi({ action: "update", uid: u.uid, name: f.name.value, perms: pickedPerms(f), active: f.active.checked }); toast("Cambios guardados"); }
+      else {
+        const username = f.username.value.trim().toLowerCase();
+        await staffApi({ action: "create", name: f.name.value, username, password: f.password.value, perms: pickedPerms(f) });
+        const msg = `Hola ${f.name.value.trim().split(" ")[0]}, este es tu acceso al panel de ${CONFIG.gymName}:\n${appUrl()}#/admin\nUsuario: *${username}*\nContraseña: *${f.password.value}*`;
+        try { await navigator.clipboard.writeText(msg); toast("Usuario creado · acceso copiado para enviarlo"); } catch { toast("Usuario creado"); }
+      }
+      d.close();
+    } catch (err) { toast(err.message, "err"); setBusy(btn, false); }
+  };
+}
+
+function staffPassword(u) {
+  const d = modal(`<h3 class="h3">Nueva contraseña · ${esc(u.username)}</h3>
+    <form class="form" novalidate><label class="field"><span>Contraseña (mín. 6)</span><input class="inp" name="password" type="text" minlength="6" autocomplete="new-password" required></label>
+    <p class="muted small">Su sesión abierta se cerrará y tendrá que entrar con la nueva.</p>
+    <button class="btn btn-metal w100 lg">${icon("check")} Cambiar</button></form>`);
+  const f = $("form", d.el);
+  f.onsubmit = async (e) => {
+    e.preventDefault(); const btn = $("button", f); setBusy(btn, true, "Guardando…");
+    try { await staffApi({ action: "password", uid: u.uid, password: f.password.value }); toast("Contraseña cambiada"); d.close(); }
+    catch (err) { toast(err.message, "err"); setBusy(btn, false); }
   };
 }

@@ -45,6 +45,9 @@ if (EMULATOR) {
   connectFirestoreEmulator(db, "127.0.0.1", 8180);
 }
 
+// URL de una Cloud Function (en pruebas locales, la del emulador)
+export const fnUrl = (name) => EMULATOR ? `http://127.0.0.1:5101/teamsavge-2eff8/us-central1/${name}` : `${FUNCTIONS_URL}/${name}`;
+
 // Analytics solo si el navegador lo soporta
 import("https://www.gstatic.com/firebasejs/10.12.2/firebase-analytics.js")
   .then(async (m) => { if (await m.isSupported()) m.getAnalytics(app); })
@@ -61,6 +64,20 @@ export const adminEmail = () => `${ADMIN_USER}@${AUTH_DOMAIN}`;
 export const memberEmail = (id, v) => `${String(id).toLowerCase()}-${v}@${AUTH_DOMAIN}`;
 export const memberIdFromEmail = (email) => (email || "").split("@")[0].split("-")[0].toUpperCase();
 export const isAdminUser = (user) => !!user && user.email === adminEmail();
+// Personal (recepción, etc.): cuentas que crea el dueño desde Configuración → Usuarios del personal
+export const STAFF_DOMAIN = "staff.teamsavage.app";
+export const staffEmail = (username) => `${String(username).toLowerCase()}@${STAFF_DOMAIN}`;
+export const isStaffUser = (user) => !!user && (user.email || "").endsWith("@" + STAFF_DOMAIN);
+export const isPanelUser = (user) => isAdminUser(user) || isStaffUser(user);
+/** Rol en el panel: dueño (todo) o personal activo con sus permisos; null si no tiene acceso */
+export async function panelRole(user) {
+  if (!user) return null;
+  if (isAdminUser(user)) return { owner: true, name: "Admin" };
+  if (!isStaffUser(user)) return null;
+  const s = await getDoc(doc(db, "staff", user.uid)).catch(() => null);
+  const d = s?.data();
+  return d && d.active !== false ? { owner: false, name: d.name || d.username, username: d.username, perms: d.perms || [] } : null;
+}
 
 // Push (FCM) — requiere VAPID_KEY; si falla, la app sigue funcionando con notificaciones internas.
 // App nativa (Capacitor): token de FCM con el plugin @capacitor-firebase/messaging

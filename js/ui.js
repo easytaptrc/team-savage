@@ -368,6 +368,8 @@ const ICONS = {
   download: '<path d="M12 4v11M7 10.5l5 5 5-5M4 20h16"/>', menu: '<path d="M4 7h16M4 12h16M4 17h16"/>',
   megaphone: '<path d="M3.5 10v4h3l8 5V5l-8 5h-3z"/><path d="M18 9a4 4 0 0 1 0 6"/>',
   shield: '<path d="M12 3l8 3v6c0 4.5-3.4 8-8 9-4.6-1-8-4.5-8-9V6l8-3z"/>', refresh: '<path d="M20 11a8 8 0 0 0-14.9-3.5M4 4v4h4M4 13a8 8 0 0 0 14.9 3.5M20 20v-4h-4"/>',
+  timer: '<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 2M9.5 2.5h5M12 2.5v3.5M18.5 6l1.5-1.5"/>',
+  scale: '<path d="M4 8h16M6 8l-2.5 7a3.5 3.5 0 0 0 5 0L6 8zM18 8l-2.5 7a3.5 3.5 0 0 0 5 0L18 8zM12 4v16M8 20h8"/>', play: '<path d="M7 4.5v15l12-7.5z"/>', pause: '<path d="M8 5v14M16 5v14"/>',
   flame: '<path d="M12 21c-4 0-6.5-2.6-6.5-6.2 0-3.4 2.4-5.4 3.6-8.3.6 1.8 1.5 2.8 2.6 3.3.1-2.8 1.2-5.3 3.3-6.8-.4 3.6 3.5 6.2 3.5 11.6 0 3.8-2.5 6.4-6.5 6.4z"/>',
 };
 export const icon = (name, cls = "") => `<svg class="ic ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${ICONS[name] || ""}</svg>`;

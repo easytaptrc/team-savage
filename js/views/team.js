@@ -5,6 +5,7 @@ import {
 } from "../firebase.js";
 import { browserLocalPersistence, browserSessionPersistence, setPersistence } from "https://www.gstatic.com/firebasejs/10.12.2/firebase-auth.js";
 import { CONFIG, $, esc, icon, toast, setBusy, effectiveStatus, notify, IS_NATIVE } from "../ui.js";
+import { installButton, bindInstallCTA } from "../install.js";
 
 const normId = (s) => String(s || "").trim().toUpperCase().replace(/\s+/g, "");
 
@@ -63,7 +64,9 @@ export async function render(root, r) {
     </form>
     ${crear ? "" : `<div class="card first-time reveal"><p class="muted">¿Es tu primera vez?</p>
       <a href="#/team/crear" class="btn btn-ghost w100">Crear contraseña</a></div>`}
+    <div class="center reveal">${installButton("team")}</div>
   </section>`;
+  bindInstallCTA(root);
 
   const form = $("form", root);
   $(".eye", form).onclick = () => { const i = form.pw; i.type = i.type === "password" ? "text" : "password"; if (form.pw2) form.pw2.type = i.type; };

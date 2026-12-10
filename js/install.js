@@ -120,6 +120,12 @@ export function installCTA() {
   if (isStandalone()) return "";
   return `<button class="cover-install" data-install>${icon("download")}<span>Instala la app</span></button>`;
 }
+/** Botón de instalar en el acceso del Team y del coach (la portada de reservas no lo necesita) */
+export function installButton(area) {
+  try { localStorage.setItem("ts_area", area); } catch {}
+  if (isStandalone() || window.Capacitor?.isNativePlatform?.()) return "";
+  return `<button type="button" class="btn btn-ghost auth-install" data-install>${icon("download")} Instalar la app en este dispositivo</button>`;
+}
 export function bindInstallCTA(root) {
   const b = root.querySelector("[data-install]");
   if (!b) return;

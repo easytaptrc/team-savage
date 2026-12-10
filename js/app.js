@@ -19,7 +19,16 @@ function parse() {
   const parts = location.hash.replace(/^#\/?/, "").split("/").filter(Boolean);
   const [a, b, c] = parts;
   // En la app nativa no hay portada: se abre directo en el Team
-  if (!a) return IS_NATIVE ? { view: "team", mode: "login" } : { view: "home" };
+  if (!a) {
+    if (IS_NATIVE) return { view: "team", mode: "login" };
+    // App instalada (PWA): abre en el Team o en el panel, según desde dónde se instaló
+    if (matchMedia("(display-mode: standalone)").matches || navigator.standalone) {
+      let area = null; try { area = localStorage.getItem("ts_area"); } catch {}
+      if (area === "admin") return { view: "admin", section: "inicio" };
+      if (area === "team") return { view: "team", mode: "login" };
+    }
+    return { view: "home" };
+  }
   if (a === "reserva") return { view: "reserva" };
   if (a === "pases") return { view: "pases" };
   if (a === "confirmar") return { view: "pases", confirm: decodeURIComponent(b || "") };

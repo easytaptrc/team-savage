@@ -1,7 +1,6 @@
 // 1. INDEX — portada con animación 3D: imagen (vertical en teléfono / horizontal en computadora), RESERVA y redes.
 // El acceso del coach (#/admin) y del Team (#/team) se comparten por enlace; no aparecen aquí.
 import { CONFIG, icon, esc } from "../ui.js";
-import { installCTA, bindInstallCTA } from "../install.js";
 import { auth, isAdminUser, isStaffUser, memberIdFromEmail } from "../firebase.js";
 
 // Si hay sesión, el dispositivo se registra a nombre del socio/admin (no como "device"), para no perder sus avisos
@@ -33,7 +32,6 @@ export async function render(root) {
         <div class="cover-tilt"><picture>${wide ? `<source media="${WIDE_MQ}" srcset="assets/fondo-horizontal.jpg">` : ""}<img src="${cover}" alt="" fetchpriority="high"></picture><i class="cover-sheen"></i></div>
       </div></div>
       <button class="cover-bell" data-bell aria-label="Notificaciones">${icon("bell")}<i></i></button>
-      ${installCTA()}
       ${pending.length ? `<div class="cover-alerts">${pending.map(confirmBannerHTML).join("")}</div>` : ""}
       <div class="cover-content">
         <p class="eyebrow cover-eyebrow"><i></i>Entrenamiento personalizado<i></i></p>
@@ -64,7 +62,6 @@ export async function render(root) {
   const onChange = () => paint();
   document.addEventListener("ts-notif-change", onChange);
   bindConfirmBanners(root);
-  bindInstallCTA(root);
   maybePromptNotifications(ownerNow());
   const stop3d = cover3D(root);
   return { destroy: () => { document.removeEventListener("ts-notif-change", onChange); stop3d(); } };

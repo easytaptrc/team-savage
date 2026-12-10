@@ -7,7 +7,7 @@
 //    - Cita de las 2:00 pm en adelante → aviso a las 8:00 am del mismo día.
 //    - Si reservó después de la hora del aviso, no se le pide confirmación.
 // La misma política está en js/reminders.js (la app la usa para mostrar el botón "Confirmar").
-const { onDocumentCreated, onDocumentDeleted } = require("firebase-functions/v2/firestore");
+const { onDocumentCreated, onDocumentDeleted, onDocumentWritten } = require("firebase-functions/v2/firestore");
 const { getAuth } = require("firebase-admin/auth");
 const { onSchedule } = require("firebase-functions/v2/scheduler");
 const { initializeApp } = require("firebase-admin/app");
@@ -160,3 +160,38 @@ exports.deleteMemberAuth = onDocumentDeleted("members/{id}", async (event) => {
 exports.dailyBackup = require("./backup").dailyBackup;
 exports.backups = require("./backup").backups;
 exports.staffAdmin = require("./staff").staffAdmin;
+
+/* ---------- Cronómetro de descanso del Team ----------
+   El socio guarda /timers/{ID} con la hora de término. Esta función espera a que llegue a 0 y manda el push
+   (aunque el teléfono esté bloqueado). Si la app estaba a la vista, la app marca "visto" y no se manda nada.
+   Para descansos de más de ~8 min, el barrido de cada minuto se encarga. */
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function sendTimer(ref, expectedEnd) {
+  const ok = await db.runTransaction(async (tx) => {
+    const cur = (await tx.get(ref)).data();
+    if (!cur || cur.status !== "activo" || cur.endAt?.toMillis() !== expectedEnd) return null;
+    tx.update(ref, { status: "enviado", sentAt: FieldValue.serverTimestamp() });
+    return cur;
+  });
+  if (!ok) return;
+  const tokens = await tokensFor({ memberId: ref.id });
+  await sendPush(tokens, { title: "⏱ ¡Tiempo!", body: ok.label ? `Terminó tu descanso · ${ok.label}` : "Terminó tu descanso. ¡A la siguiente serie! 💪", tag: "ts-timer", link: "./#/app/cronometro" });
+}
+exports.restTimer = onDocumentWritten({ document: "timers/{id}", timeoutSeconds: 540, memory: "128MiB" }, async (event) => {
+  const t = event.data?.after?.data();
+  if (!t || t.status !== "activo" || !t.endAt) return;
+  const end = t.endAt.toMillis(), wait = end - Date.now();
+  if (wait > 510000) return; // lo manda el barrido
+  await sleep(Math.max(0, wait) + 1500); // margen para que la app marque "visto" si está abierta
+  await sendTimer(event.data.after.ref, end);
+});
+exports.restTimerSweep = onSchedule({ schedule: "every 1 minutes", timeZone: TZ, retryCount: 0, memory: "128MiB", timeoutSeconds: 540 }, async () => {
+  const snap = await db.collection("timers").where("status", "==", "activo").get();
+  const now = Date.now();
+  await Promise.all(snap.docs.map(async (d) => {
+    const end = d.data().endAt?.toMillis?.();
+    if (!end) return;
+    if (end <= now - 20000) return sendTimer(d.ref, end);           // ya se pasó (la función principal no lo mandó)
+    if (end - now > 420000 && end - now <= 515000) { await sleep(end - now + 1500); return sendTimer(d.ref, end); } // largo: lo espera aquí (si dos barridos lo esperan, la transacción evita el doble aviso)
+  }));
+});

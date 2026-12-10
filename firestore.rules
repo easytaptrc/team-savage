@@ -132,6 +132,32 @@ service cloud.firestore {
         allow write: if isAdmin() || canAny(['planes', 'clientes_editar']) || (sub == 'attendance' && can('reservar'));
       }
     }
+    // Registro de pesos del socio (lo escribe él mismo; el coach lo puede ver)
+    match /members/{id}/lifts/{lid} {
+      allow read: if isAdmin() || isOwner(id) || canAny(['clientes_ver', 'clientes_editar', 'planes']);
+      allow create: if isOwner(id) && liftOk(request.resource.data);
+      allow delete: if isOwner(id) || isAdmin();
+    }
+    function liftOk(d) {
+      return d.keys().hasOnly(['exercise', 'weight', 'unit', 'reps', 'sets', 'note', 'date', 'at'])
+        && d.exercise is string && d.exercise.size() > 1 && d.exercise.size() <= 60
+        && (d.weight is int || d.weight is float) && d.weight >= 0 && d.weight <= 1000
+        && d.unit in ['kg', 'lb'] && d.date is string && d.date.size() == 10
+        && (!('reps' in d) || (d.reps is int && d.reps > 0 && d.reps <= 100))
+        && (!('sets' in d) || (d.sets is int && d.sets > 0 && d.sets <= 20))
+        && (!('note' in d) || (d.note is string && d.note.size() <= 120));
+    }
+    // Cronómetro de descanso: el socio guarda la hora de término; el servidor manda el aviso al llegar a 0
+    match /timers/{id} {
+      allow read, delete: if isOwner(id);
+      allow create, update: if isOwner(id)
+        && request.resource.data.keys().hasOnly(['endAt', 'secs', 'label', 'status', 'at', 'sentAt'])
+        && request.resource.data.status in ['activo', 'pausado', 'cancelado', 'visto']
+        && (!('endAt' in request.resource.data) || request.resource.data.endAt is timestamp)
+        && (!('label' in request.resource.data) || (request.resource.data.label is string && request.resource.data.label.size() <= 60))
+        && (!('secs' in request.resource.data) || (request.resource.data.secs is int && request.resource.data.secs > 0 && request.resource.data.secs <= 3600));
+    }
+
     function memberProfileOk() {
       let d = request.resource.data;
       return onlyKeys(['avatar', 'email', 'phone', 'emergencyName', 'emergencyPhone', 'lastSeen', 'profileUpdatedAt'])

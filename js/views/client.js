@@ -19,6 +19,7 @@ import { mountPdfViewer } from "../pdfplan.js";
 import { mountWalletButtons } from "../wallet.js";
 import { GROUPS, EXERCISES, byGroup, imgOf, groupVideoHTML, bindVideos, exerciseCardHTML, bindExerciseButtons, matchExercise } from "../exercises.js";
 import { needsConfirmation, confirmBannerHTML, bindConfirmBanners, maybePromptNotifications, enableNotifications } from "../reminders.js";
+import { pesos, cronometro, calorias, onRest, restActive, restLeft } from "./herramientas.js";
 
 const TABS = [
   ["inicio", "home", "Inicio"], ["rutina", "dumbbell", "Rutina"], ["ejercicios", "grid", "Ejercicios"],
@@ -33,7 +34,7 @@ export async function render(root, r) {
   <div class="client">
     <header class="client-top">
       <div class="hello"><div class="avatar" data-avatar>·</div><div><b data-name>Hola</b><small>Miembro ${esc(CONFIG.gymName)} · <span class="mono">${esc(id)}</span></small></div></div>
-      <div class="row gap-s"><button class="icon-btn" data-bell aria-label="Notificaciones">${icon("bell")}<i class="badge" hidden></i></button>
+      <div class="row gap-s"><a class="rest-pill mono" href="#/app/cronometro" data-restpill hidden>${icon("timer")}<span></span></a><button class="icon-btn" data-bell aria-label="Notificaciones">${icon("bell")}<i class="badge" hidden></i></button>
       <a class="icon-btn" href="#/app/perfil" aria-label="Perfil">${icon("user")}</a></div>
     </header>
     <div class="client-body" data-body><div class="center pad"><span class="spinner"></span></div></div>
@@ -41,6 +42,10 @@ export async function render(root, r) {
   </div>`;
 
   $("[data-bell]", root).onclick = () => notifPanel(S.notifs);
+  // Descanso corriendo: se ve en la barra superior desde cualquier sección
+  const pill = $("[data-restpill]", root);
+  const paintPill = () => { const on = restActive(); pill.hidden = !on; if (on) { const t = Math.max(0, Math.ceil(restLeft() / 1000)); pill.querySelector("span").textContent = `${Math.floor(t / 60)}:${String(t % 60).padStart(2, "0")}`; } };
+  S.unsubs.push(onRest(paintPill)); paintPill();
 
   // Socio en tiempo real: si el coach lo bloquea, se cierra sesión
   S.unsubs.push(onSnapshot(doc(db, "members", id), async (snap) => {
@@ -88,10 +93,12 @@ export async function render(root, r) {
 const back = (title) => `<div class="sub-head reveal"><a href="#/app" class="icon-btn" aria-label="Volver">${icon("back")}</a><h2>${esc(title)}</h2><span></span></div>`;
 
 const SECTIONS = {
+  pesos, cronometro, calorias,
   async inicio(el, S) {
     const tiles = [
       ["reservar", "calendar", "Reservar"], ["progreso", "chart", "Mi progreso"], ["dieta", "apple", "Mi dieta"],
-      ["rutina", "dumbbell", "Mi rutina"], ["chat", "chat", "Chat con coach"], ["reservas", "list", "Mis reservas"],
+      ["rutina", "dumbbell", "Mi rutina"], ["pesos", "scale", "Mis pesos"], ["cronometro", "timer", "Cronómetro"],
+      ["calorias", "flame", "Calorías"], ["chat", "chat", "Chat con coach"], ["reservas", "list", "Mis reservas"],
     ];
     const m = S.member;
     const paid = toDate(m.paidUntil);

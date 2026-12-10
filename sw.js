@@ -1,7 +1,7 @@
 // Service Worker: caché offline + notificaciones push (FCM)
-const CACHE = "ts-v22";
+const CACHE = "ts-v23";
 const ASSETS = [
-  "./", "index.html", "css/styles.css", "css/gnx.css", "js/permisos.js", "js/app.js", "js/ui.js", "js/firebase.js", "js/metrics.js", "js/docs.js", "js/reminders.js", "js/pdfplan.js", "js/install.js", "js/wallet.js", "js/exercises.js", "js/views/pos.js",
+  "./", "index.html", "css/styles.css", "css/gnx.css", "css/team-tools.css", "js/foods.js", "js/views/herramientas.js", "js/permisos.js", "js/app.js", "js/ui.js", "js/firebase.js", "js/metrics.js", "js/docs.js", "js/reminders.js", "js/pdfplan.js", "js/install.js", "js/wallet.js", "js/exercises.js", "js/views/pos.js",
   "js/views/home.js", "js/views/reserva.js", "js/views/pases.js", "js/views/team.js", "js/views/client.js", "js/views/admin.js",
   "assets/logo.jpg", "assets/logo-horizontal.png", "assets/fondo.jpg", "assets/icon-192.png", "assets/icon-512.png", "assets/apple-touch-icon.png", "manifest.json",
 ];
@@ -42,8 +42,8 @@ self.addEventListener("push", (e) => {
   const d = { ...(raw.notification || {}), ...(raw.data || {}) };
   const confirm = d.confirm === "1" && d.code;
   e.waitUntil(self.registration.showNotification(d.title || "Team Savage", {
-    body: d.body || "", icon: "assets/icon-192.png", badge: "assets/icon-96.png", vibrate: [80, 40, 80],
-    tag: d.code ? `res-${d.code}` : undefined, renotify: !!d.code, requireInteraction: !!confirm,
+    body: d.body || "", icon: "assets/icon-192.png", badge: "assets/icon-96.png", vibrate: d.tag === "ts-timer" ? [300, 120, 300, 120, 500] : [80, 40, 80],
+    tag: d.tag || (d.code ? `res-${d.code}` : undefined), renotify: !!(d.tag || d.code), requireInteraction: !!confirm,
     actions: confirm ? [{ action: "confirm", title: "✓ Confirmar asistencia" }] : [],
     data: { link: d.link || "./", code: d.code || "", confirm: !!confirm },
   }));

@@ -20,6 +20,7 @@ import { needsConfirmation, shouldRelease } from "../reminders.js";
 import { slotId } from "./reserva.js";
 import { uploadPlanPdf, removePlanPdf, mountPdfViewer, MAX_PDF_MB } from "../pdfplan.js";
 import { posSection, inventorySection, cashSection, backupSection } from "./pos.js";
+import { installButton, bindInstallCTA } from "../install.js";
 
 const NAV = [
   ["inicio", "home", "Inicio"], ["reservas", "calendar", "Reservas"], ["clientes", "users", "Clientes"],
@@ -165,7 +166,9 @@ function renderLogin(root) {
       <label class="field"><span>Contraseña</span><div class="input">${icon("lock")}<input name="p" type="password" autocomplete="current-password" placeholder="Contraseña" required></div></label>
       <button class="btn btn-metal w100 lg">Entrar ${icon("chevron")}</button>
     </form>
+    <div class="center reveal">${installButton("admin")}</div>
   </section>`;
+  bindInstallCTA(root);
   const f = $("form", root);
   f.onsubmit = async (e) => {
     e.preventDefault();

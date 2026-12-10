@@ -1,0 +1,81 @@
+/* =========================================================
+   Team: pesos, cronómetro / descanso y calorías
+   ========================================================= */
+.tiles { grid-template-columns: repeat(3, 1fr); gap: 10px; }
+.tiles .tile { padding: 18px 6px; gap: 8px; }
+.tiles .tile-ic .ic { width: 28px; height: 28px; }
+.tiles .tile b { font-size: 13px; letter-spacing: 0; }
+
+.chip-btn { border: .8px solid var(--line-2); background: var(--surface-2); color: var(--text); border-radius: 999px; padding: 7px 13px; font-size: 13px; cursor: pointer; transition: border-color .2s, background .2s; }
+.chip-btn:hover { border-color: rgba(255,255,255,.45); }
+.chip-btn.on { background: #f7f7f5; color: #080808; border-color: #f7f7f5; }
+.chips > small { width: 100%; }
+
+/* Pesos */
+.lift summary { list-style: none; display: flex; align-items: center; gap: 10px; cursor: pointer; }
+.lift summary::-webkit-details-marker { display: none; }
+.lift[open] summary { margin-bottom: 10px; }
+.lift .pr { display: inline-flex; align-items: center; gap: 4px; font: 600 14px var(--mono); padding: 5px 10px; border-radius: 999px; border: .8px solid var(--line-2); white-space: nowrap; }
+.lift .pr .ic { width: 15px; height: 15px; }
+
+/* Indicador de descanso en la barra superior */
+.rest-pill { display: inline-flex; align-items: center; gap: 6px; height: 40px; padding: 0 14px; border-radius: 999px; background: #f7f7f5; color: #080808; font-weight: 600; font-size: 14px; animation: restPulse 2s ease-in-out infinite; }
+.rest-pill .ic { width: 17px; height: 17px; }
+@keyframes restPulse { 50% { box-shadow: 0 0 0 6px rgba(247,247,245,.12); } }
+
+/* Cronómetro */
+.timer-card { text-align: center; }
+.timer-big { font-size: clamp(54px, 17vw, 84px); font-weight: 500; letter-spacing: -.04em; line-height: 1; margin: 14px 0 6px; font-variant-numeric: tabular-nums; }
+.timer-big small { font-size: .45em; color: var(--muted); }
+.timer-sub { font-size: 13px; min-height: 18px; }
+.timer-btns { display: flex; gap: 10px; margin-top: 18px; }
+.timer-btns .btn { min-width: 0; }
+.phase { display: inline-flex; align-items: center; gap: 8px; font: 500 11px var(--mono); letter-spacing: .14em; text-transform: uppercase; color: var(--muted); }
+.phase-dot { width: 9px; height: 9px; border-radius: 50%; flex: none; display: inline-block; }
+.phase-dot.ejercicio { background: #f7f7f5; box-shadow: 0 0 10px rgba(255,255,255,.6); }
+.phase-dot.descanso { background: transparent; border: 1.5px solid var(--muted); }
+.laps .li { gap: 10px; }
+.timer-card .kpis { justify-content: center; }
+.timer-card .kpis b { font-size: 20px; }
+.ring { position: relative; width: min(260px, 70vw); aspect-ratio: 1; margin: 6px auto 4px; }
+.ring svg { width: 100%; height: 100%; transform: rotate(-90deg); }
+.ring circle { fill: none; stroke-width: 5; }
+.ring-bg { stroke: var(--line); }
+.ring-fg { stroke: #f7f7f5; stroke-linecap: round; transition: stroke-dashoffset .25s linear; filter: drop-shadow(0 0 6px rgba(255,255,255,.35)); }
+.ring-in { position: absolute; inset: 0; display: grid; place-content: center; }
+.ring-in .timer-big { margin: 0; font-size: clamp(46px, 14vw, 64px); }
+.ring.done .ring-fg { stroke: var(--ok); }
+.ring.done { animation: ringDone .6s ease-in-out 3; }
+@keyframes ringDone { 50% { transform: scale(1.04); } }
+.presets-t { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
+.center-row { justify-content: center; }
+.custom-t { font-size: 22px; min-width: 70px; }
+
+/* Calorías */
+.food-pick { position: relative; }
+.food-res { position: absolute; z-index: 20; left: 0; right: 0; top: calc(100% + 4px); background: var(--surface-2); border: .8px solid var(--line-2); border-radius: 14px; overflow: hidden; box-shadow: 0 20px 40px -10px #000; }
+.food-res button { display: block; width: 100%; text-align: left; padding: 10px 14px; background: none; border: 0; border-bottom: 1px solid var(--line); cursor: pointer; }
+.food-res button:hover { background: rgba(255,255,255,.05); }
+.food-res small { display: block; color: var(--muted); font-size: 12px; }
+.qty { margin: 10px 0 4px; }
+.qty .inp { width: 110px; }
+.nutri { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; margin: 10px 0 8px; text-align: center; }
+.nutri small { display: flex; align-items: center; justify-content: center; gap: 4px; font-size: 11px; color: var(--muted); }
+.nutri b { font-size: 18px; font-weight: 600; letter-spacing: -.02em; }
+.macro-bar { display: flex; height: 6px; border-radius: 99px; overflow: hidden; background: var(--line); gap: 2px; }
+.macro-bar i, .dot { display: block; }
+.dot { width: 7px; height: 7px; border-radius: 50%; }
+.mp { background: #f7f7f5; } .mc { background: #9a9aa2; } .mf { background: #4a4a52; }
+.sub-result { text-align: center; padding: 16px; border-radius: 16px; border: .8px solid var(--line-2); background: rgba(255,255,255,.03); display: grid; gap: 2px; }
+.sub-result small { color: var(--muted); font-size: 12px; }
+.sub-g { font-size: 40px; font-weight: 700; letter-spacing: -.04em; line-height: 1.1; }
+.sub-g span { font-size: 15px; font-weight: 500; color: var(--muted); letter-spacing: 0; margin-left: 6px; }
+.table.compact td, .table.compact th { padding: 7px 8px; }
+.day-total { display: flex; align-items: baseline; gap: 8px; margin: 10px 0 8px; }
+.day-total b { font-size: 44px; font-weight: 700; letter-spacing: -.04em; line-height: 1; }
+.day-total span { color: var(--muted); font-size: 14px; }
+.progress { height: 6px; border-radius: 99px; background: var(--line); overflow: hidden; }
+.progress i { display: block; height: 100%; background: #f7f7f5; border-radius: inherit; }
+
+/* Botón de instalar en el acceso del Team y del coach */
+.auth-install { display: inline-flex; align-items: center; gap: 8px; margin: 14px auto 0; }
